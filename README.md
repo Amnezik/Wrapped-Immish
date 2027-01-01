@@ -31,12 +31,6 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 
 « Plus > Modifier ma sélection » revient au choix des médias en conservant textes et cadrages. Appui long sur une diapo de la frise : la supprimer. Aussi : cartes titre, ordre, durées, transitions, cadrage (glisser, pincer), annulation, export et import JSON.
 
-## Application Android (Android 10 ou plus)
-
-Elle affiche votre serveur : le conteneur Docker reste nécessaire. Depuis le téléphone, ouvrez `http://IP_DU_NAS:PORT/immich-wrapped.apk`, installez, puis saisissez `IP_DU_NAS:PORT`. En plus du navigateur : vidéo enregistrée dans la galerie, partage, écran maintenu allumé pendant l'export, bouton retour.
-
-L'interface se met à jour avec le conteneur ; l'APK n'est à réinstaller que si son code (`android/`) change. Pour la reconstruire, voir `android/build.sh` (même clé de signature exigée).
-
 ## Export vidéo
 
 - Enregistré par le navigateur, en temps réel : 1 min de vidéo prend au moins 1 min. Écran allumé, page au premier plan.

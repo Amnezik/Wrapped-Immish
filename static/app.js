@@ -4,7 +4,6 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const coarse = matchMedia('(pointer: coarse)').matches;
-const app = window.Android; // présent uniquement dans l'APK
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -370,7 +369,6 @@ function createVideo() {
 
 // ---------- historique et sauvegarde ----------
 function clearResult() {
-  $('share').hidden = true;
   $('result').hidden = true;
   $('status').textContent = '';
 }
@@ -841,7 +839,6 @@ function endExport(message) {
   audioCtx?.resume();
   for (const node of locked()) node.inert = false;
   $('export').textContent = 'Exporter';
-  app?.keepScreen(false);
   refresh();
   $('status').textContent = message;
 }
@@ -857,7 +854,6 @@ async function exportVideo() {
   const output = music?.buffer ? audio().createMediaStreamDestination() : null;
   const mine = ++job;
   recording = true;
-  app?.keepScreen(true);
   openTab(null);
   clearResult();
   $('export').textContent = 'Annuler';
@@ -880,10 +876,6 @@ async function exportVideo() {
       const name = `wrapped-${project.year}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
       const completed = time >= total() - 0.01;
       endExport(completed ? 'Vidéo prête (dossier Téléchargements ou Fichiers).' : 'Enregistrement interrompu : vidéo incomplète, relancez l’export.');
-      if (app) {
-        saveOnDevice(blob, name);
-        return;
-      }
       URL.revokeObjectURL($('result').href);
       Object.assign($('result'), { href: URL.createObjectURL(blob), download: name, hidden: false });
       $('result').click(); // si le navigateur bloque, le bouton reste affiché
@@ -898,28 +890,7 @@ async function exportVideo() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) recording ? hold(true) : stop(); });
 
-// L'APK ne sait pas télécharger un blob : il lui est transmis par morceaux, un fichier à la fois.
-let saveQueue = Promise.resolve();
-const saveOnDevice = (blob, name) => (saveQueue = saveQueue.then(() => writeOnDevice(blob, name)));
-async function writeOnDevice(blob, name) {
-  $('status').textContent = 'Enregistrement sur le téléphone…';
-  const step = 3 * 256 * 1024;
-  let ok = app.begin(name, blob.type.split(';')[0]);
-  for (let i = 0; ok && i < blob.size; i += step) {
-    const url = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.readAsDataURL(blob.slice(i, i + step));
-    });
-    ok = app.chunk(url.slice(url.indexOf(',') + 1));
-  }
-  ok = app.end(ok);
-  const video = blob.type.startsWith('video');
-  $('status').textContent = ok ? (video ? 'Vidéo enregistrée dans la galerie.' : 'Projet enregistré dans Téléchargements.') : 'Enregistrement impossible (stockage plein ?).';
-  $('share').hidden = !(ok && video);
-}
 function download(blob, name) {
-  if (app) return saveOnDevice(blob, name);
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
@@ -1017,20 +988,6 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- démarrage ----------
 document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light');
-if (app) {
-  $('server').hidden = false;
-  $('server').onclick = () => app.changeServer();
-  $('share').onclick = () => app.share();
-}
-// Bouton retour Android : recule d'une étape ; false = quitter l'application.
-window.appBack = () => {
-  const dialog = document.querySelector('dialog[open]');
-  if (dialog) dialog.close();
-  else if (recording) exportVideo();
-  else if (!$('editor').hidden || !$('pick').hidden) backToStart();
-  else return false;
-  return true;
-};
 const today = new Date();
 const lastFull = today.getMonth() < 2 ? today.getFullYear() - 1 : today.getFullYear();
 $('years').replaceChildren(...Array.from({ length: 30 }, (_, i) => {
