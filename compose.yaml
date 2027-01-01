@@ -1,0 +1,24 @@
+# Synology / Xpenology : Container Manager > Projet > Créer, puis coller ce fichier.
+# Mettre à jour : redémarrer le conteneur (il retélécharge le code à chaque démarrage).
+services:
+  immich-wrapped:
+    image: python:3-alpine
+    container_name: immich-wrapped
+    restart: unless-stopped
+    environment:
+      IMMICH_URL: "http://192.168.1.10:2283"   # adresse de votre Immich
+      IMMICH_API_KEY: "A_REMPLIR"
+      HOST: "0.0.0.0"
+    ports: ["8080:8080"]                       # aucune authentification : LAN uniquement
+    volumes: ["app:/app"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if wget -q -O /tmp/src.tgz "https://github.com/Amnezik/Wrapped-Immish/archive/refs/heads/main.tar.gz"
+        then rm -rf /app/* && tar xzf /tmp/src.tgz -C /app --strip-components=1 && echo "Code à jour"
+        else echo "Téléchargement impossible : version précédente conservée"
+        fi
+        exec su nobody -s /bin/sh -c "python -u /app/wrapped.py"
+
+volumes:
+  app:
