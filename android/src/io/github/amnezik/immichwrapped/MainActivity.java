@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -21,6 +23,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Objects;
@@ -101,11 +104,19 @@ public class MainActivity extends Activity {
         if (prompt != null && prompt.isShowing()) return;
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setSingleLine();
         input.setHint("192.168.1.10:8080");
         input.setText(server());
-        prompt = new AlertDialog.Builder(this)
+        input.setTextColor(0xFFE5E7EB);
+        input.setHintTextColor(0xFF6B7280);
+        input.setBackground(rounded(0xFF0A0A0A, 12));
+        input.setPadding(dp(16), dp(14), dp(16), dp(14));
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(24), dp(12), dp(24), 0);
+        box.addView(input);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(title)
-                .setView(input)
+                .setView(box)
                 .setCancelable(!server().isEmpty())
                 .setPositiveButton("Ouvrir", (dialog, which) -> {
                     String url = input.getText().toString().trim().replaceAll("/+$", "");
@@ -116,8 +127,22 @@ public class MainActivity extends Activity {
                     if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://" + url;
                     prefs.edit().putString("server", url).apply();
                     web.loadUrl(url);
-                })
-                .show();
+                });
+        if (!server().isEmpty()) builder.setNegativeButton("Annuler", null);
+        prompt = builder.show();
+        // mêmes surfaces et coins arrondis que la page
+        prompt.getWindow().setBackgroundDrawable(new InsetDrawable(rounded(0xFF212121, 24), dp(16)));
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
     }
 
     @Override

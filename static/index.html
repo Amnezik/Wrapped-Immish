@@ -12,9 +12,8 @@
   <header>
     <div class="brand"><span class="dots"><i></i><i></i><i></i><i></i><i></i></span>immich <b>wrapped</b></div>
     <span class="grow"></span>
-    <button id="server" hidden>Serveur</button>
-    <button id="load">Importer</button>
-    <button class="theme" aria-label="Thème clair ou sombre">◐</button>
+    <button id="server" class="icon" aria-label="Adresse du serveur" hidden>⚙</button>
+    <button class="theme icon" aria-label="Thème clair ou sombre">◐</button>
   </header>
   <div class="scroll">
     <h1>Votre année en vidéo</h1>
@@ -33,6 +32,7 @@
     <h2>Musique</h2>
     <label class="file">Choisir un fichier audio<input class="music" type="file" accept="audio/*" hidden></label>
     <span class="musicName hint">Aucune</span>
+    <p><button id="load">Importer un montage sauvegardé</button></p>
   </div>
   <footer>
     <p id="count" aria-live="polite"></p>

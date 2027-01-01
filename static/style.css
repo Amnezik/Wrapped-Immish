@@ -21,7 +21,9 @@ h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 20px 0 8px;
 .hint { color: var(--muted); font-size: 13px; line-height: 1.6; }
 .grow { flex: 1; }
 header { display: flex; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-.brand { font-size: 20px; display: flex; align-items: center; gap: 6px; }
+.brand { font-size: 20px; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; overflow: hidden; }
+.dots { flex: none; }
+.icon { flex: none; width: 44px; padding: 0; }
 .brand b { color: var(--primary); }
 .dots i { display: inline-block; width: 7px; height: 16px; border-radius: 4px; margin-right: 2px; background: #fa2921; }
 .dots i:nth-child(2) { background: #ed79b5; } .dots i:nth-child(3) { background: #ffb400; } .dots i:nth-child(4) { background: #1e83f7; } .dots i:nth-child(5) { background: #18c249; }
@@ -29,6 +31,8 @@ header { display: flex; gap: 6px; align-items: center; padding: 8px 10px; border
 .chips.row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
 .chips.row > * { flex: none; }
 .chips button.on { background: var(--primary); color: var(--on-primary); }
+
+@media (max-width: 379px) { .brand { font-size: 17px; } .dots i { width: 5px; } header button:not(.icon) { padding-inline: 10px; } }
 
 /* Écran de départ */
 #start { display: flex; flex-direction: column; }
