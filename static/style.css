@@ -106,6 +106,12 @@ canvas { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height
 #timeline { flex: 1; min-width: 0; list-style: none; display: flex; gap: 4px; margin: 0; padding: 0; overflow-x: auto; }
 #timeline li { position: relative; flex: none; height: 92px; border-radius: 10px; background: var(--surface) center/cover; overflow: hidden; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #timeline li.sel::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--primary); border-radius: inherit; pointer-events: none; }
+/* appui long : la diapo rougit tant que le doigt reste posé, puis se referme */
+#timeline li { box-shadow: inset 0 0 0 99px #e1191900; transition: box-shadow .15s; }
+#timeline li.hold { box-shadow: inset 0 0 0 99px #e11919d9; transition: box-shadow .5s .1s; }
+#timeline li.hold em { background: none; }
+#timeline li.gone { box-shadow: inset 0 0 0 99px #e11919; opacity: 0; transform: scale(.6); margin-right: -4px; transition: .2s ease-in; }
+@media (prefers-reduced-motion: reduce) { #timeline li.gone { transform: none; } }
 #timeline li .i { width: 12px; height: 12px; vertical-align: -2px; margin-right: 3px; }
 #timeline li span { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 6px; font-size: 11px; white-space: nowrap; overflow: hidden; background: #000a; color: #fff; }
 /* repères des battements */

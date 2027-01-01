@@ -29,8 +29,8 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 
 ## Retoucher
 
-- **Frise** : tirer la poignée de la diapo sélectionnée change sa durée ; en dessous, déplacer, dupliquer, supprimer (ou appui long), sélectionner plusieurs diapos.
-- **Médias** : toucher la vignette remplace la photo ou la vidéo, « Mosaïque… » en réunit plusieurs, et un curseur fixe le début de l'extrait d'une vidéo. Sur l'aperçu : glisser pour recadrer, pincer pour zoomer.
+- **Frise** : tirer la poignée de la diapo sélectionnée change sa durée ; en dessous, déplacer, dupliquer, supprimer (ou appui long : la diapo rougit puis disparaît), sélectionner plusieurs diapos.
+- **Médias** : toucher la vignette, ou deux fois la diapo ou l'aperçu, remplace la photo ou la vidéo ; « Mosaïque… » en réunit plusieurs, et un curseur fixe le début de l'extrait d'une vidéo. Sur l'aperçu : glisser pour recadrer, pincer pour zoomer.
 - **Diapo** : durée, verrou, transition, fond. **Film** : musique et rythme, durée totale, format, sauvegarde en fichier.
 - « ‹ Photos » revient au choix des médias en conservant le montage. Les montages de l'année sont listés à l'accueil.
 - **Sur PC** : Espace lecture, F plein écran, flèches, Ctrl+Z, Ctrl+D, Suppr, Maj+clic pour une série, musique à déposer sur la page.
@@ -39,7 +39,7 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 
 - Enregistré par le navigateur, en temps réel : 1 min de vidéo prend au moins 1 min. Écran allumé, page au premier plan.
 - MP4 si le navigateur le permet, sinon WebM. 720p par défaut sur téléphone.
-- Extraits vidéo muets par défaut ; « Film > Garder le son des vidéos » baisse la musique pendant ce temps.
+- Extraits vidéo muets par défaut ; « Médias > Garder le son de la vidéo » se règle vidéo par vidéo (ou pour toute une sélection) et baisse la musique pendant ce temps.
 - Musique choisie avant de créer le montage : son tempo est détecté et les changements de diapo tombent sur ses battements (points jaunes de la frise), même après une retouche. Réglage dans « Film > Caler sur le rythme ». La musique reste dans le navigateur, pas dans le fichier sauvegardé.
 
 ## Mettre à jour

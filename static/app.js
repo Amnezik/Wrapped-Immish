@@ -135,7 +135,7 @@ function render() {
       // lecture refusée (économie d'énergie iOS) : sans le son, sinon l'image fixe prend le relais
       node.play().catch((e) => { if (e.name === 'NotAllowedError') node.muted ? item.failed = true : node.muted = true; });
     }
-    const audible = !!(playing && project.sound && ref && audioCtx && !item.failed);
+    const audible = !!(playing && ref?.sound && audioCtx && !item.failed);
     if (audible && !item.gain) {
       item.gain = audioCtx.createGain();
       item.gain.gain.value = 0;
@@ -163,6 +163,7 @@ document.addEventListener('click', (e) => {
   if (twice) { e.stopPropagation(); e.preventDefault(); return; }
   switched = false;
   lastClick = e;
+  if (!e.target.closest('#timeline')) firstTap = { timeStamp: -1e9 }; // un autre bouton entre deux : pas un double toucher
 }, true);
 function show(name) {
   for (const id of ['start', 'pick', 'editor']) $(id).hidden = id !== name;
@@ -355,8 +356,15 @@ async function loadYear(year) {
   return true;
 }
 
+// avant le son réglé vidéo par vidéo, une seule case valait pour tout le film
+function soundPerVideo(film) {
+  if (film.sound) for (const s of film.slides) for (const p of s.photos) if (p.v) p.sound = true;
+  delete film.sound;
+  return film;
+}
 function showEditor(next, previous, fresh) {
-  project = next;
+  if (previous) previous = JSON.stringify(soundPerVideo(JSON.parse(previous)));
+  project = soundPerVideo(next);
   snapshot = JSON.stringify(project);
   undoStack = previous ? [previous] : [];
   redoStack = [];
@@ -702,20 +710,38 @@ function addSlide(type) {
 
 // ---------- frise ----------
 // Appui long au doigt : supprime la diapo (ou toute la sélection si elle en fait partie).
+// Double toucher sur une diapo : changer son média. Le premier toucher redessine la frise,
+// « dblclick » n'y arrive donc pas : on compare le temps et l'endroit.
+let firstTap = { timeStamp: -1e9 };
+function again(e) {
+  const twice = !multi && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.timeStamp - firstTap.timeStamp < 400 && Math.hypot(e.clientX - firstTap.clientX, e.clientY - firstTap.clientY) < 30;
+  firstTap = twice ? { timeStamp: -1e9 } : e;
+  return twice;
+}
+// mosaïque : on choisit l'ensemble ; sinon un toucher dans la grille remplace
+function replaceCurrent(index) {
+  const slide = current();
+  if (slide) pickMedia(slide, index ?? (slide.photos.length > 1 ? null : 0));
+}
 let lifted = false; // le doigt qui se lève après un appui long ne sélectionne rien
 function longPressDelete(li, slide) {
-  let timer, start;
-  const cancel = () => clearTimeout(timer);
+  let timer, start, held = [];
+  const cancel = () => { clearTimeout(timer); for (const node of held) node.classList.remove('hold'); held = []; };
   li.onpointerdown = (e) => {
     cancel();
     lifted = false;
     if (e.pointerType === 'mouse' || recording) return;
     start = e;
+    // ce qui rougit est ce qui sera supprimé
+    const ids = new Set(sel.has(slide.id) ? sel : [slide.id]);
+    held = [...$('timeline').children].filter((_, i) => ids.has(project.slides[i].id));
+    for (const node of held) node.classList.add('hold');
     timer = setTimeout(() => {
       navigator.vibrate?.(30);
-      if (!sel.has(slide.id)) sel = new Set([slide.id]);
       lifted = true;
-      remove();
+      for (const node of held) { node.style.width = 0; node.classList.add('gone'); }
+      held = [];
+      setTimeout(() => { if (view !== 'editor') return; sel = ids; remove(); }, 200);
     }, 600);
   };
   // le doigt qui fait défiler la frise n'est pas un appui long
@@ -756,10 +782,10 @@ function timeline() {
       li.dataset.thumb = slide.photos[0].id;
       seen.has(li.dataset.thumb) ? thumb(li) : thumbs.observe(li);
     }
-    const label = el('span', {}, ...(slide.lock ? [icon('lock')] : []), `${secs(slide.dur)} ${slide.title}`);
+    const label = el('span', {}, ...(slide.lock ? [icon('lock')] : []), ...(slide.photos.some((p) => p.sound) ? [icon('sound')] : []), `${secs(slide.dur)} ${slide.title}`);
     const handle = el('em');
     li.append(label, handle);
-    li.onclick = (e) => { if (!lifted) select(i, e); lifted = false; };
+    li.onclick = (e) => { if (!lifted) again(e) ? replaceCurrent() : select(i, e); lifted = false; };
     longPressDelete(li, slide);
     li.ondragstart = (e) => {
       if (!sel.has(slide.id)) sel = new Set([slide.id]);
@@ -925,7 +951,6 @@ function drawInspector() {
     el('label', {}, `Caler sur le rythme${bpm}`,
       Object.assign(dropdown(String((music && project.beat) || 0), [['0', 'Non, durées libres'], ['1', 'Chaque battement'], ['2', 'Un battement sur 2'], ['4', 'Un battement sur 4']]), { disabled: !music, onchange: (e) => setBeat(Number(e.target.value)) })),
     ...(music && project.beat && project.track && project.track !== trackOf() ? [actions(button('Recaler sur ce morceau', () => rebeat('change')))] : []),
-    setting('Garder le son des vidéos (musique baissée) ', el('input', { type: 'checkbox', checked: !!project.sound }), (i) => { project.sound = i.checked; }),
     el('h2', { textContent: `Durée totale : ${clockText(total())}` }),
     actions(...[30, 60, 90, 180].map((s) => button(s < 60 ? `${s} s` : clockText(s), () => setTotal(s)))),
     el('label', {}, 'Autre durée (secondes)', el('input', { type: 'number', inputMode: 'numeric', min: 3, value: Math.round(total()), onchange: (e) => setTotal(Number(e.target.value)) })),
@@ -941,12 +966,12 @@ function drawInspector() {
   const many = sel.size > 1;
   const title = slide.type === 'title';
 
-  const mediaBox = group('media', ...(many ? [el('p', { className: 'hint', textContent: `${sel.size} diapos sélectionnées : gardez-en une seule pour changer ses médias.` })] : [
+  const mediaBox = group('media', ...(many ? [el('p', { className: 'hint', textContent: `${sel.size} diapos sélectionnées : gardez-en une seule pour changer ses médias.` }), soundBox(selected().flatMap((s) => s.photos))] : [
     el('div', { className: 'media' }, ...slide.photos.map((ref, i) => el('figure', {},
       el('button', { className: 'swap', title: 'Remplacer', ariaLabel: `Remplacer le média ${i + 1}`, onclick: () => pickMedia(slide, i) }, el('img', { src: `/media/thumb/${ref.id}`, alt: '' })),
       ...(title || slide.photos.length > 1 ? [button('', () => { slide.photos.splice(i, 1); commit(); }, { className: 'drop', title: 'Retirer', ariaLabel: `Retirer le média ${i + 1}` }, icon('close'))] : [])))),
-    slide.photos.length ? el('p', { className: 'hint', textContent: `${coarse ? 'Toucher' : 'Cliquer sur'} la vignette pour la remplacer. Sur l’aperçu : glisser pour recadrer, ${coarse ? 'pincer' : 'molette'} pour zoomer.` }) : '',
-    ...slide.photos.filter((ref) => ref.v).map((ref) => extract(slide, ref)),
+    slide.photos.length ? el('p', { className: 'hint', textContent: `${coarse ? 'Toucher la vignette, ou deux fois la diapo,' : 'Cliquer sur la vignette, ou deux fois sur la diapo,'} pour remplacer le média. Sur l’aperçu : glisser pour recadrer, ${coarse ? 'pincer' : 'molette'} pour zoomer.` }) : '',
+    ...slide.photos.filter((ref) => ref.v).flatMap((ref) => [soundBox([ref]), extract(slide, ref)]),
     actions(button(title ? (slide.photos.length ? '' : 'Choisir un fond…') : slide.photos.length ? 'Mosaïque…' : 'Choisir…', () => pickMedia(slide, title ? 0 : null), { hidden: title && !!slide.photos.length })),
   ]),
   field('Cadrage', dropdown(slide.fit, [['auto', 'Automatique'], ['cover', 'Remplir l’écran'], ['contain', 'Image entière']]), (s, i) => { s.fit = i.value; }));
@@ -974,6 +999,15 @@ function drawInspector() {
 
   box.replaceChildren(mediaBox, textBox, slideBox, film);
   box.scrollTop = scroll;
+}
+// Son gardé ou non, pour une vidéo ou pour toutes celles de la sélection.
+function soundBox(refs) {
+  const videos = refs.filter((ref) => ref.v);
+  if (!videos.length) return '';
+  const on = videos.filter((ref) => ref.sound).length;
+  const input = el('input', { type: 'checkbox', checked: on === videos.length, indeterminate: on > 0 && on < videos.length });
+  input.onchange = () => { for (const ref of videos) ref.sound = input.checked; commit(); };
+  return el('label', {}, `${videos.length > 1 ? `Garder le son des ${videos.length} vidéos` : 'Garder le son de la vidéo'} (musique baissée)`, input);
 }
 // Début de l'extrait gardé dans une vidéo ; la fin est donnée par la durée de la diapo.
 function extract(slide, ref) {
@@ -1011,6 +1045,7 @@ function replaceMedia(a) {
     ref.start = clamp(ref.start, 0, Math.max(0, a.dur - picking.dur));
     picking.dur = Math.max(0.5, Math.min(picking.dur, a.dur || picking.dur));
   }
+  if (a.v && picking.photos[swap]?.sound) ref.sound = true;
   picking.photos[swap] = ref;
   project.slides = recaption(project.slides, new Map(data.assets.map((x) => [x.id, x])));
   added = null;
@@ -1113,6 +1148,13 @@ canvas.onpointermove = (e) => {
 canvas.onpointerup = canvas.onpointercancel = (e) => {
   if (pointers.delete(e.pointerId) && !pointers.size && moved) commit(false);
 };
+canvas.ondblclick = (e) => {
+  const ref = refUnder(e), slide = at(time)?.slide;
+  if (!ref) return;
+  sel = new Set([slide.id]);
+  refresh();
+  replaceCurrent(slide.photos.indexOf(ref));
+};
 let wheelTimer;
 canvas.onwheel = (e) => {
   const ref = refUnder(e);
@@ -1142,7 +1184,7 @@ function level(gain, target) {
   gain.target = target;
   gain.gain.setTargetAtTime(target, audioCtx.currentTime, 0.08);
 }
-const needsAudio = () => !!music || (project.sound && project.slides.some((s) => s.photos.some((p) => p.v)));
+const needsAudio = () => !!music || project.slides.some((s) => s.photos.some((p) => p.sound));
 function stopAudio() { audioNode?.stop(); audioNode = null; }
 function startAudio(from) {
   stopAudio();
