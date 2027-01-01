@@ -13,7 +13,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const clockText = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 let data = null;
-const filters = { people: [], places: [], cameras: [] };
+const emptyFilters = () => ({ people: [], places: [], cameras: [], noPeople: [], noPlaces: [], noCameras: [] });
+const filters = emptyFilters();
 const choice = { format: '1080x1920', seconds: '60', ...JSON.parse(localStorage.getItem('wrapped-choice') || '{}') };
 let project = null;
 let sel = new Set(), multi = false;
@@ -97,7 +98,47 @@ function render() {
 }
 
 // ---------- écran de départ ----------
-const projectKey = (year) => `wrapped2-${year}-${JSON.stringify(Object.values(filters).map((v) => [...v].sort()))}`;
+// Sans exclusion, la clé reste celle d'avant : les montages déjà sauvegardés sont retrouvés.
+const projectKey = (year) => {
+  const lists = Object.values(filters).map((v) => [...v].sort());
+  return `wrapped2-${year}-${JSON.stringify(lists.slice(3).some((v) => v.length) ? lists : lists.slice(0, 3))}`;
+};
+const excludedKey = (key) => `no${key[0].toUpperCase()}${key.slice(1)}`;
+
+// Toucher : inclure (ou annuler). Appui long, clic droit ou Maj+Entrée : exclure.
+function chip(button, key, value) {
+  const no = excludedKey(key);
+  const paint = () => {
+    const on = filters[key].includes(value), off = filters[no].includes(value);
+    button.classList.toggle('on', on);
+    button.classList.toggle('off', off);
+    button.setAttribute('aria-pressed', on);
+    button.setAttribute('aria-description', off ? 'exclu' : '');
+  };
+  const toggle = (exclude) => {
+    const had = filters[exclude ? no : key].includes(value) || (!exclude && filters[no].includes(value));
+    for (const list of [key, no]) filters[list] = filters[list].filter((v) => v !== value);
+    if (!had) filters[exclude ? no : key].push(value);
+    paint();
+    summary();
+  };
+  let timer, held = false, start;
+  const cancel = () => clearTimeout(timer);
+  const long = () => { cancel(); held = true; navigator.vibrate?.(30); toggle(true); };
+  button.onpointerdown = (e) => {
+    held = false;
+    start = e;
+    cancel();
+    if (e.button === 0) timer = setTimeout(long, 500);
+  };
+  // le doigt qui fait défiler la liste n'est pas un appui long
+  button.onpointermove = (e) => { if (start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 10) cancel(); };
+  button.onpointerup = button.onpointercancel = button.onpointerleave = cancel;
+  button.oncontextmenu = (e) => { e.preventDefault(); if (!held) long(); };
+  button.onclick = (e) => { if (!held) toggle(e.shiftKey); held = false; };
+  paint();
+  return button;
+}
 const filtered = () => applyFilters(data.assets, filters);
 
 function facet(title, key, entries, faces) {
@@ -106,14 +147,7 @@ function facet(title, key, entries, faces) {
     const button = faces
       ? el('button', { title: `${label} · ${count}` }, el('img', { src: `/media/person/${value}`, alt: '', loading: 'lazy' }), el('span', { textContent: label }))
       : el('button', {}, label, el('small', { textContent: count }));
-    const paint = () => { const on = filters[key].includes(value); button.classList.toggle('on', on); button.setAttribute('aria-pressed', on); };
-    button.onclick = () => {
-      filters[key] = filters[key].includes(value) ? filters[key].filter((v) => v !== value) : [...filters[key], value];
-      paint();
-      summary();
-    };
-    paint();
-    return button;
+    return chip(button, key, value);
   }));
   return [el('h2', { textContent: title }), box];
 }
@@ -127,7 +161,9 @@ function facets() {
   // villes et pays ensemble ; une ville homonyme d'un pays n'apparaît qu'une fois
   const places = [...new Map([...counted(data.assets.map((a) => a.city)), ...counted(data.assets.map((a) => a.country))].map(([v, n]) => [v, [v, v, n]])).values()].sort((a, b) => b[2] - a[2]);
   const cameras = counted(data.assets.map((a) => a.camera)).map(([v, n]) => [v, v, n]);
-  for (const [key, entries] of Object.entries({ people, places, cameras })) filters[key] = filters[key].filter((v) => entries.some((e) => e[0] === v));
+  for (const [key, entries] of Object.entries({ people, places, cameras })) {
+    for (const list of [key, excludedKey(key)]) filters[list] = filters[list].filter((v) => entries.some((e) => e[0] === v));
+  }
   $('facets').replaceChildren(...facet('Personnes', 'people', people, true), ...facet('Lieux', 'places', places), ...facet('Appareils photo', 'cameras', cameras));
 }
 function summary() {
@@ -447,7 +483,7 @@ function inspector() {
   box.scrollTop = scroll;
 }
 function remontage() {
-  Object.assign(filters, structuredClone(project.filters));
+  Object.assign(filters, emptyFilters(), structuredClone(project.filters));
   const next = build();
   next.format = project.format;
   if (!next.slides.length) return;
@@ -764,7 +800,7 @@ $('projectFile').onchange = async (e) => {
     if (next.v !== 2 || !Array.isArray(next.slides) || !/^\d+x\d+$/.test(next.format)) throw new Error('format inattendu');
     stop();
     if (data?.year !== next.year && !(await loadYear(next.year))) throw new Error(`année ${next.year} illisible`);
-    Object.assign(filters, structuredClone(next.filters));
+    Object.assign(filters, emptyFilters(), structuredClone(next.filters));
     facets();
     showEditor(next, localStorage.getItem(projectKey(next.year)));
   } catch (error) { alert(`Projet illisible : ${error.message}`); }

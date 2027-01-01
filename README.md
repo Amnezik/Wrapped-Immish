@@ -23,7 +23,7 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 
 ## Créer
 
-1. Choisissez l'année, puis (facultatif) des personnes, des lieux, des appareils photo : l'un **ou** l'autre dans une catégorie, les deux à la fois entre catégories.
+1. Choisissez l'année, puis (facultatif) des personnes, des lieux, des appareils photo : l'un **ou** l'autre dans une catégorie, les deux à la fois entre catégories. Appui long (ou clic droit) : exclure une personne, un lieu ou un appareil.
 2. Choisissez format, durée et musique, puis « Créer ma vidéo ».
 
 Le montage écarte les rafales, répartit les plans sur les mois, privilégie les favoris et affiche le mois et la ville.

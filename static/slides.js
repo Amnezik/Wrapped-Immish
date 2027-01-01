@@ -13,10 +13,14 @@ export const photoRef = (a) => ({
 });
 
 // « ou » à l'intérieur d'une catégorie, « et » entre catégories ; rien de coché = tout.
+// Les exclusions (noPeople, noPlaces, noCameras) l'emportent toujours.
 export const applyFilters = (assets, f) => assets.filter((a) =>
   (!f.people.length || f.people.some((id) => a.people.includes(id)))
   && (!f.places.length || f.places.includes(a.city) || f.places.includes(a.country))
-  && (!f.cameras.length || f.cameras.includes(a.camera)));
+  && (!f.cameras.length || f.cameras.includes(a.camera))
+  && !f.noPeople?.some((id) => a.people.includes(id))
+  && !f.noPlaces?.includes(a.city) && !f.noPlaces?.includes(a.country)
+  && !f.noCameras?.includes(a.camera));
 
 // Parmi des photos prises à quelques secondes d'écart, une seule est gardée.
 function dedupe(list) {

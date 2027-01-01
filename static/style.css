@@ -38,6 +38,9 @@ header { display: flex; gap: 6px; align-items: center; padding: 8px 10px; border
 #start footer .chips { width: 100%; max-width: 760px; }
 .big { flex: 1; min-height: 52px; }
 .facet { max-height: 156px; overflow-y: auto; }
+.facet button { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.facet img { pointer-events: none; }
+.facet button.off { border-color: #fa2921; color: #fa2921; text-decoration: line-through; }
 .facet button small { opacity: .65; margin-left: 6px; }
 .facet.faces { flex-wrap: nowrap; overflow: auto hidden; max-height: none; }
 .faces button { flex: none; width: 84px; display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 16px; padding: 8px 4px; font-size: 13px; background: none; }
@@ -45,6 +48,8 @@ header { display: flex; gap: 6px; align-items: center; padding: 8px 10px; border
 .faces span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chips.faces button.on { background: var(--surface); color: var(--primary); }
 .faces button.on img { border-color: var(--primary); }
+.faces button.off { border-color: transparent; }
+.faces button.off img { border-color: #fa2921; filter: grayscale(1); opacity: .6; }
 
 /* Éditeur : aucune page à faire défiler, le panneau de réglages rétrécit l'aperçu */
 #editor { display: flex; flex-direction: column; }
