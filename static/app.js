@@ -490,7 +490,7 @@ function longPressDelete(li, slide) {
   li.onpointerup = li.onpointercancel = li.onpointerleave = cancel;
   li.oncontextmenu = (e) => e.preventDefault();
 }
-const width = (slide) => `${Math.max(56, slide.dur * 28)}px`;
+const width = (slide) => `${Math.max(76, slide.dur * 36)}px`;
 function timeline() {
   const list = $('timeline');
   list.replaceChildren(...project.slides.map((slide, i) => {
@@ -522,7 +522,7 @@ function timeline() {
       const x = e.clientX, dur = slide.dur;
       handle.setPointerCapture(e.pointerId);
       handle.onpointermove = (m) => {
-        slide.dur = Math.max(0.5, Math.round((dur + (m.clientX - x) / 28) * 10) / 10);
+        slide.dur = Math.max(0.5, Math.round((dur + (m.clientX - x) / 36) * 10) / 10);
         li.style.width = width(slide);
         label.textContent = `${slide.dur.toFixed(1)}s`;
       };

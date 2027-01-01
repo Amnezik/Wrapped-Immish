@@ -29,7 +29,7 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 
 ## Retoucher
 
-« Plus > Modifier ma sélection » revient au choix des médias en conservant textes et cadrages. Appui long sur une diapo de la frise : la supprimer. Aussi : cartes titre, ordre, durées, transitions, cadrage (glisser, pincer), annulation, export et import JSON.
+« Plus > Modifier ma sélection » revient au choix des médias en conservant textes et cadrages. Dans la frise, tirer la poignée de la diapo sélectionnée change sa durée ; un appui long la supprime. Aussi : cartes titre, ordre, durées, transitions, cadrage (glisser, pincer), annulation, export et import JSON.
 
 ## Export vidéo
 
