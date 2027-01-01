@@ -348,6 +348,28 @@ function addSlide(type) {
 }
 
 // ---------- frise ----------
+// Appui long au doigt : supprime la diapo (ou toute la sélection si elle en fait partie).
+function longPressDelete(li, slide) {
+  let timer, start;
+  const cancel = () => clearTimeout(timer);
+  li.onpointerdown = (e) => {
+    cancel();
+    if (e.pointerType === 'mouse' || recording) return;
+    start = e;
+    timer = setTimeout(() => {
+      navigator.vibrate?.(30);
+      if (!sel.has(slide.id)) sel = new Set([slide.id]);
+      const count = sel.size;
+      multi = false;
+      remove();
+      $('status').textContent = `${count > 1 ? `${count} diapos supprimées` : 'Diapo supprimée'} · ↶ pour annuler.`;
+    }, 600);
+  };
+  // le doigt qui fait défiler la frise n'est pas un appui long
+  li.onpointermove = (e) => { if (start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 10) cancel(); };
+  li.onpointerup = li.onpointercancel = li.onpointerleave = cancel;
+  li.oncontextmenu = (e) => e.preventDefault();
+}
 const width = (slide) => `${Math.max(56, slide.dur * 28)}px`;
 function timeline() {
   const list = $('timeline');
@@ -360,6 +382,7 @@ function timeline() {
     const handle = el('em');
     li.append(label, handle);
     li.onclick = (e) => select(i, e);
+    longPressDelete(li, slide);
     li.ondragstart = (e) => {
       if (!sel.has(slide.id)) sel = new Set([slide.id]);
       e.dataTransfer.setData('text/plain', 'slide');

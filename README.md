@@ -32,7 +32,7 @@ Le montage écarte les rafales, répartit les plans sur les mois, privilégie le
 
 ## Retoucher
 
-Médias, textes, cartes titre, ordre, durées (préréglage ou libre), transitions, cadrage (glisser, pincer), sélection multiple, annulation. Un montage est sauvegardé dans le navigateur par année et jeu de filtres ; export et import en JSON.
+Appui long sur une diapo de la frise : la supprimer. Médias, textes, cartes titre, ordre, durées (préréglage ou libre), transitions, cadrage (glisser, pincer), sélection multiple, annulation. Un montage est sauvegardé dans le navigateur par année et jeu de filtres ; export et import en JSON.
 
 ## Export vidéo
 
