@@ -1,4 +1,4 @@
-import { applyFilters, autoSlides, cells, COLORS, drawFrame, filmDuration, fitDuration, isContained, mergeSlides, MONTHS, newSlide, photoRef, suggest } from './slides.js';
+import { applyFilters, autoSlides, cells, COLORS, drawFrame, filmDuration, fitDuration, isContained, mergeSlides, MONTHS, newSlide, photoRef, suggest, usedIn, XFADE } from './slides.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
@@ -10,7 +10,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const clockText = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const clockText = (s) => { const t = Math.floor(s + 0.05); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
 let data = null;
 const emptyFilters = () => ({ people: [], places: [], cameras: [], noPeople: [], noPlaces: [], noCameras: [], partners: false });
@@ -19,8 +19,10 @@ const choice = { format: '1080x1920', ...JSON.parse(localStorage.getItem('wrappe
 let project = null;
 let sel = new Set(), multi = false;
 let time = 0, playing = false, recording = false;
-let music = null, audioCtx = null, audioNode = null;
+let music = null, audioCtx = null, audioNode = null, master = null, duck = null;
 let undoStack = [], redoStack = [], snapshot = '';
+const store = (key, value) => { try { localStorage.setItem(key, value); return true; } catch { return false; } };
+const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const quality = () => Number(localStorage.getItem('wrapped-quality') || (coarse ? 720 : 1080));
 
 // ---------- médias : seuls les plans proches restent en mémoire ----------
@@ -34,7 +36,8 @@ function load(url, video) {
     const finish = (failed) => { item.done = true; item.failed = failed; resolve(); render(); };
     node.addEventListener(video ? 'loadeddata' : 'load', () => finish(false), { once: true });
     node.addEventListener('error', () => finish(true), { once: true });
-    setTimeout(() => { if (!item.done) finish(video); }, video ? 8000 : 20000);
+    // à l'export, mieux vaut attendre une vidéo lente que la remplacer par une image
+    setTimeout(() => { if (!item.done) finish(video); }, video && !recording ? 8000 : 20000);
   });
   if (video) node.addEventListener('seeked', () => render());
   node.src = url;
@@ -50,11 +53,16 @@ const itemOf = (ref) => {
   return item.failed && ref.v ? load(`/media/preview/${ref.id}`, false) : item;
 };
 const media = (ref) => itemOf(ref).node;
-const around = (i) => project.slides.slice(Math.max(0, i - 1), i + 3).flatMap((s) => s.photos);
+// vidéos : 2 diapos d'avance ; images, plus légères : 6
+const around = (i) => [
+  ...project.slides.slice(Math.max(0, i - 1), i + 3).flatMap((s) => s.photos),
+  ...project.slides.slice(i + 3, i + 7).flatMap((s) => s.photos.filter((p) => !p.v)),
+];
 function trim(i) {
   const keep = new Set(around(i).flatMap((r) => [urlOf(r), `/media/preview/${r.id}`]));
   for (const [url, item] of cache) {
     if (keep.has(url) || (!item.video && cache.size <= 16)) continue;
+    item.gain?.disconnect();
     if (item.video) { item.node.pause(); item.node.removeAttribute('src'); item.node.load(); }
     cache.delete(url);
   }
@@ -79,23 +87,78 @@ function render() {
   around(now.i).forEach(itemOf);
   // en pause, la diapo s'affiche une fois sa transition terminée
   const local = playing ? now.local : Math.max(now.local, Math.min(now.slide.dur, 1));
+  const has = (slide, item) => slide?.photos.find((p) => p.v && urlOf(p) === item.url);
+  let speaking = false;
   for (const item of cache.values()) {
     if (!item.video) continue;
-    const ref = now.slide.photos.find((p) => p.v && urlOf(p) === item.url);
+    const ref = has(now.slide, item);
     const node = item.node;
-    if (ref && playing && node.paused) {
-      node.currentTime = ref.start + (now.local % Math.max(0.5, (node.duration || 60) - ref.start));
-      // lecture refusée (économie d'énergie iOS) : l'image fixe prend le relais
-      node.play().catch((e) => { if (e.name === 'NotAllowedError') item.failed = true; });
-    } else if ((!ref || !playing) && !node.paused && item.done) node.pause();
-    else if (ref && !playing && item.done && item.at !== ref.start) node.currentTime = item.at = ref.start;
-    if (playing) item.at = null;
+    // pendant le fondu, la vidéo sortante continue de tourner
+    const leaving = !ref && now.local < XFADE && now.slide.trans !== 'none' && has(project.slides[now.i - 1], item);
+    if (!playing || !(ref || leaving)) {
+      if (!node.paused && item.done) node.pause();
+      // prête à sa première image, donc sans attente quand son tour vient
+      const next = ref || has(project.slides[now.i + 1], item) || has(project.slides[now.i + 2], item);
+      if (next && item.done && !item.failed && item.at !== next.start) node.currentTime = item.at = next.start;
+    } else if (ref && node.paused) {
+      const target = ref.start + (now.local % Math.max(0.5, (node.duration || 60) - ref.start));
+      if (Math.abs(node.currentTime - target) > 0.15) node.currentTime = target;
+      item.at = null;
+      // lecture refusée (économie d'énergie iOS) : sans le son, sinon l'image fixe prend le relais
+      node.play().catch((e) => { if (e.name === 'NotAllowedError') node.muted ? item.failed = true : node.muted = true; });
+    }
+    const audible = !!(playing && project.sound && ref && audioCtx && !item.failed);
+    if (audible && !item.gain) {
+      item.gain = audioCtx.createGain();
+      item.gain.gain.value = 0;
+      audioCtx.createMediaElementSource(node).connect(item.gain).connect(master);
+      node.muted = false;
+    }
+    if (item.gain) level(item.gain, audible ? 1 : 0);
+    // un clip sans piste audio ne baisse pas la musique
+    if (audible && node.webkitAudioDecodedByteCount !== 0) speaking = true;
   }
-  drawFrame(ctx, project.slides, now.i, local, media);
+  if (duck) level(duck, speaking ? 0.2 : 1);
+  drawFrame(ctx, project.slides, now.i, local, media, playing);
   $('scrub').max = total();
   $('scrub').value = time;
   $('clock').textContent = `${clockText(time)} / ${clockText(total())}`;
 }
+
+// ---------- navigation ----------
+// Chaque écran a son entrée d'historique : le geste retour d'Android recule d'un écran.
+let view = 'start';
+function show(name) {
+  for (const id of ['start', 'pick', 'editor']) $(id).hidden = id !== name;
+  if (view === name) return;
+  view = name;
+  const { screen, from, depth } = history.state;
+  if (screen === name) return; // on arrive par le geste retour
+  if (from === name) history.back();
+  else if (name === 'start') history.go(-depth);
+  else history.pushState({ screen: name, from: screen, depth: depth + 1 }, '');
+}
+function openDialog(dialog) {
+  history.pushState({ ...history.state, from: null, depth: history.state.depth + 1, dialog: true }, '');
+  dialog.showModal();
+}
+for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', () => { if (history.state.dialog) history.back(); });
+window.onpopstate = () => {
+  const dialog = document.querySelector('dialog[open]');
+  const screen = history.state?.screen || 'start';
+  if (dialog) return dialog.close();
+  if (screen === view) return;
+  if (recording) {
+    history.pushState({ screen: view, from: screen, depth: history.state.depth + 1 }, '');
+    alert('Export en cours : touchez « Annuler » pour l’arrêter.');
+  } else if (screen === 'pick' && data) openPicker();
+  else if (screen === 'editor' && project && data?.year === project.year) {
+    Object.assign(filters, emptyFilters(), structuredClone(project.filters));
+    show('editor');
+    refresh();
+  } else backToStart();
+};
+window.onbeforeunload = (e) => { if (recording) e.preventDefault(); };
 
 // ---------- écran de départ ----------
 // Sans exclusion, la clé reste celle d'avant : les montages déjà sauvegardés sont retrouvés.
@@ -149,8 +212,11 @@ function facet(title, key, entries, faces) {
       : el('button', {}, label, el('small', { textContent: count }));
     return chip(button, key, value);
   }));
+  box.onscroll = () => fadeEnd(box);
   return [el('h2', { textContent: title }), box];
 }
+// un fondu en bas signale qu'une liste continue
+const fadeEnd = (box) => box.classList.toggle('more', box.scrollTop + box.clientHeight < box.scrollHeight - 4);
 function counted(values) {
   const count = new Map();
   for (const v of values) if (v) count.set(v, (count.get(v) || 0) + 1);
@@ -171,12 +237,14 @@ function facets() {
     for (const list of [key, excludedKey(key)]) filters[list] = filters[list].filter((v) => entries.some((e) => e[0] === v));
   }
   $('facets').replaceChildren(...facet('Personnes', 'people', people, true), ...facet('Lieux', 'places', places), ...facet('Appareils photo', 'cameras', cameras));
+  document.querySelectorAll('.facet:not(.faces)').forEach(fadeEnd);
 }
 function summary() {
   const list = data ? filtered() : [];
   const videos = list.filter((a) => a.v).length;
   $('count').textContent = !data ? '' : list.length ? `${list.length - videos} photos · ${videos} vidéos` : data.assets.some((a) => filters.partners || !a.p) ? 'Aucun média : retirez un filtre.' : `Aucun média en ${data.year}.`;
   const saved = data && localStorage.getItem(projectKey(data.year));
+  if (data) store('wrapped-last', JSON.stringify({ year: data.year, filters }));
   $('create').disabled = !list.length;
   $('resume').hidden = !saved;
 }
@@ -224,12 +292,13 @@ function showEditor(next, previous) {
   snapshot = JSON.stringify(project);
   undoStack = previous ? [previous] : [];
   redoStack = [];
+  used = usedIn(project.slides);
   save();
   sel = new Set(project.slides[0] ? [project.slides[0].id] : []);
   multi = false;
   time = 0;
-  $('start').hidden = true;
-  $('editor').hidden = false;
+  show('editor');
+  decodeMusic();
   $('heading').textContent = project.year;
   openTab(null);
   clearResult();
@@ -237,15 +306,15 @@ function showEditor(next, previous) {
 }
 function backToStart() {
   stop();
-  $('editor').hidden = true;
-  $('pick').hidden = true;
-  $('start').hidden = false;
+  show('start');
+  if (data) facets();
   summary();
 }
 
 // ---------- choix mois par mois ----------
 // Chaque jeu de filtres a sa sélection, comme il a son montage.
 let picks = {}, month = '', byMonth = new Map(), only = { fav: false, video: false }, shown = 0, monthList = [];
+let used = new Set(), undoPick = null;
 const pickKey = () => `picks-${projectKey(data.year)}`;
 const monthOf = (a) => a.t.slice(5, 7);
 // un mois jamais ouvert garde la proposition (mémorisée : elle sert à chaque toucher)
@@ -263,27 +332,57 @@ function openPicker() {
     byMonth.get(monthOf(a)).push(a);
   }
   if (!byMonth.size) return backToStart();
-  picks = JSON.parse(localStorage.getItem(pickKey()) || '{}');
+  const made = stored(projectKey(data.year));
+  picks = stored(pickKey()) || (made ? picksFrom(made.slides) : {});
   const saved = localStorage.getItem(`${pickKey()}-month`);
-  $('start').hidden = true;
-  $('editor').hidden = true;
-  $('pick').hidden = false;
+  show('pick');
   showMonth(byMonth.has(saved) ? saved : byMonth.keys().next().value);
 }
 function savePicks() {
-  try { localStorage.setItem(pickKey(), JSON.stringify(picks)); }
-  catch { $('tally').textContent = 'Stockage du navigateur plein : sélection non enregistrée.'; }
+  return store(pickKey(), JSON.stringify(picks));
+}
+// Sélection correspondant à un montage.
+function picksFrom(slides) {
+  const ids = usedIn(slides), out = {};
+  for (const a of data.assets) {
+    out[monthOf(a)] ??= [];
+    if (ids.has(a.id)) out[monthOf(a)].push(a.id);
+  }
+  return out;
+}
+// Ce qui est ajouté ou supprimé dans l'éditeur l'est aussi dans la sélection.
+function syncPicks() {
+  const before = used;
+  used = usedIn(project.slides);
+  if (!data || (before.size === used.size && [...used].every((id) => before.has(id)))) return;
+  const made = picksFrom(project.slides), saved = stored(pickKey()) || {};
+  for (const [m, ids] of Object.entries(made)) {
+    saved[m] = saved[m] ? [...saved[m].filter((id) => !before.has(id) || used.has(id)), ...ids.filter((id) => !before.has(id) && !saved[m].includes(id))] : ids;
+  }
+  store(pickKey(), JSON.stringify(saved));
 }
 // les choix masqués par les filtres du moment sont conservés
 function setPicks(ids) {
   const visible = new Set(byMonth.get(month).map((a) => a.id));
   picks[month] = [...(picks[month] || []).filter((id) => !visible.has(id)), ...ids.filter((id) => visible.has(id))];
-  savePicks();
+  const ok = savePicks();
   paintPicks();
+  if (!ok) $('tally').textContent = 'Stockage du navigateur plein : sélection non enregistrée.';
+}
+// Proposition, Tout, Aucun : annulables, car ils touchent tout le mois.
+function setAllPicks(ids) {
+  const before = picks[month];
+  setPicks(ids);
+  keepUndo(() => { picks[month] = before; savePicks(); keepUndo(null); paintPicks(); });
+}
+function keepUndo(action) {
+  undoPick = action;
+  $('undoPick').hidden = !action;
 }
 function showMonth(next) {
   month = next;
-  localStorage.setItem(`${pickKey()}-month`, month);
+  keepUndo(null);
+  store(`${pickKey()}-month`, month);
   if (!picks[month]) { picks[month] = [...picksOf(month)]; savePicks(); }
   $('pickTitle').textContent = `${MONTHS[month - 1]} ${data.year}`;
   fillDays();
@@ -324,6 +423,7 @@ function tile(a) {
   return node;
 }
 function togglePick(id) {
+  keepUndo(null);
   const ids = picksOf(month);
   ids.has(id) ? ids.delete(id) : ids.add(id);
   setPicks([...ids]);
@@ -336,7 +436,7 @@ function preview(a) {
   const label = () => { $('previewPick').textContent = picksOf(month).has(a.id) ? 'Retirer' : 'Choisir'; };
   $('previewPick').onclick = () => { togglePick(a.id); label(); };
   label();
-  $('preview').showModal();
+  openDialog($('preview'));
 }
 function paintPicks() {
   const ids = picksOf(month);
@@ -346,12 +446,13 @@ function paintPicks() {
   }
   const keys = [...byMonth.keys()];
   $('months').replaceChildren(...keys.map((m) => {
-    const count = picks[m] ? byMonth.get(m).filter((a) => picks[m].includes(a.id)).length : null;
+    const own = picks[m] && new Set(picks[m]);
+    const count = own ? byMonth.get(m).filter((a) => own.has(a.id)).length : null;
     return button(MONTHS[m - 1].slice(0, 4), () => showMonth(m), { className: m === month ? 'on' : '' }, el('small', { textContent: count ?? '·' }));
   }));
   $('months').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   const all = chosenAssets();
-  $('tally').textContent = `${byMonth.get(month).filter((a) => ids.has(a.id)).length} choisis ce mois · film : ${all.length} médias, ≈ ${clockText(filmDuration(all))}`;
+  $('tally').textContent = `${byMonth.get(month).filter((a) => ids.has(a.id)).length} choisis ce mois · film : ${all.length} médias, ≈ ${clockText(filmDuration(all))}`;
   $('now').disabled = !all.length;
   const i = keys.indexOf(month);
   $('prev').disabled = i === 0;
@@ -360,11 +461,14 @@ function paintPicks() {
 function createVideo() {
   const list = chosenAssets();
   if (!list.length) return;
+  for (const m of byMonth.keys()) picks[m] ??= proposal(m);
+  savePicks();
   const previous = localStorage.getItem(projectKey(data.year));
-  const fresh = autoSlides(list, { year: data.year, subtitle: subtitle() });
-  const old = previous && JSON.parse(previous);
-  $('pick').hidden = true;
-  showEditor({ v: 2, year: data.year, filters: structuredClone(filters), format: choice.format, slides: old ? mergeSlides(old.slides, fresh) : fresh }, previous);
+  const old = stored(projectKey(data.year))?.slides;
+  const slides = old?.length
+    ? mergeSlides(old, list, new Set([...byMonth.values()].flat().map((a) => a.id)), new Map(data.assets.map((a) => [a.id, a])))
+    : autoSlides(list, { year: data.year, subtitle: subtitle() });
+  showEditor({ ...stored(projectKey(data.year)), v: 2, year: data.year, filters: structuredClone(filters), format: choice.format, slides }, previous);
 }
 
 // ---------- historique et sauvegarde ----------
@@ -373,8 +477,10 @@ function clearResult() {
   $('status').textContent = '';
 }
 function save() {
-  try { localStorage.setItem(projectKey(project.year), snapshot); }
-  catch { $('status').textContent = 'Stockage du navigateur plein : exportez le projet (Plus > Sauvegarder).'; }
+  if (!store(projectKey(project.year), snapshot)) $('status').textContent = 'Stockage du navigateur plein : exportez le projet (Plus > Sauvegarder).';
+  syncPicks();
+  choice.format = project.format;
+  paintChoice();
 }
 function commit(redrawInspector = true) {
   const next = JSON.stringify(project);
@@ -490,14 +596,24 @@ function longPressDelete(li, slide) {
   li.onpointerup = li.onpointercancel = li.onpointerleave = cancel;
   li.oncontextmenu = (e) => e.preventDefault();
 }
+// les vignettes ne sont demandées qu'à l'approche : un montage peut compter des milliers de diapos
+const seen = new Set();
+const thumb = (li) => { li.style.backgroundImage = `url(/media/thumb/${li.dataset.thumb})`; seen.add(li.dataset.thumb); };
+const thumbs = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { thumb(e.target); thumbs.unobserve(e.target); }
+}, { root: $('timeline'), rootMargin: '0px 800px' });
 const width = (slide) => `${Math.max(76, slide.dur * 36)}px`;
 function timeline() {
   const list = $('timeline');
+  thumbs.disconnect();
   list.replaceChildren(...project.slides.map((slide, i) => {
     const li = el('li', { className: sel.has(slide.id) ? 'sel' : '', draggable: !coarse });
     li.style.width = width(slide);
     li.style.backgroundColor = slide.color;
-    if (slide.photos[0]) li.style.backgroundImage = `url(/media/thumb/${slide.photos[0].id})`;
+    if (slide.photos[0]) {
+      li.dataset.thumb = slide.photos[0].id;
+      seen.has(li.dataset.thumb) ? thumb(li) : thumbs.observe(li);
+    }
     const label = el('span', { textContent: `${slide.lock ? '🔒' : ''}${slide.dur.toFixed(1)}s ${slide.title}` });
     const handle = el('em');
     li.append(label, handle);
@@ -565,7 +681,12 @@ function setAll(key, value) {
 }
 
 function setTotal(target) {
-  fitDuration(project.slides, target);
+  // une vidéo n'est pas allongée au-delà de ce qu'elle contient : elle bouclerait
+  const length = new Map(data?.assets.filter((a) => a.v).map((a) => [a.id, a.dur]));
+  fitDuration(project.slides, target, (s) => {
+    const clip = s.photos.length === 1 && s.photos[0].v && length.get(s.photos[0].id);
+    return clip ? Math.max(s.dur, clip - s.photos[0].start) : Infinity;
+  });
   commit();
   $('status').textContent = total() > target + 0.5
     ? `Minimum ${clockText(Math.ceil(total()))} avec ${project.slides.length} diapos (1 s chacune) : supprimez-en pour raccourcir.`
@@ -579,8 +700,10 @@ function inspector() {
   const general = group('more', 'Vidéo',
     field('Format', dropdown(project.format, [['1080x1920', '9:16 vertical'], ['1920x1080', '16:9 paysage'], ['1080x1080', '1:1 carré']]), (_, i) => { project.format = i.value; }),
     field('Qualité', dropdown(String(quality()), [['720', '720p (conseillé sur téléphone)'], ['1080', '1080p']]), (_, i) => { localStorage.setItem('wrapped-quality', i.value); }),
+    field('Son des vidéos (musique baissée) ', el('input', { type: 'checkbox', checked: !!project.sound }), (_, i) => { project.sound = i.checked; }),
     actions(
       button(music ? `Musique : ${music.name}` : 'Ajouter une musique', () => document.querySelector('.music').click()),
+      ...(music ? [button('Retirer la musique', removeMusic)] : []),
       button('Modifier ma sélection', editPicks, { disabled: !data }),
       button('Sauvegarder', () => download(new Blob([snapshot], { type: 'application/json' }), `wrapped-${project.year}.json`)),
       button('Importer', () => $('projectFile').click()),
@@ -610,7 +733,7 @@ function inspector() {
     field('Verrouiller ', lock, (s, i) => { s.lock = i.checked; }),
     actions(button('◀ Avancer', () => shift(-1)), button('Reculer ▶', () => shift(1))),
     el('h2', { textContent: `Durée totale : ${clockText(total())}` }),
-    actions(...[15, 30, 60, 90, 180].map((s) => button(s < 60 ? `${s} s` : clockText(s), () => setTotal(s)))),
+    actions(...[15, 30, 60, 90, 180].map((s) => button(s < 60 ? `${s} s` : clockText(s), () => setTotal(s))), button('Ajuster à la musique', fitMusic, { disabled: !music })),
     el('label', {}, 'Durée libre (secondes)', el('input', { type: 'number', inputMode: 'numeric', min: 3, value: Math.round(total()), onchange: (e) => setTotal(Number(e.target.value)) })),
     field('Transition', dropdown(slide.trans, [['fade', 'Fondu enchaîné'], ['black', 'Fondu au noir'], ['none', 'Coupe franche']]), (s, i) => { s.trans = i.value; }));
 
@@ -633,13 +756,7 @@ function inspector() {
 }
 function editPicks() {
   Object.assign(filters, emptyFilters(), structuredClone(project.filters));
-  const used = new Set(project.slides.flatMap((s, i) => (i === 0 && s.type === 'title' ? [] : s.photos.map((p) => p.id))));
-  const current = {};
-  for (const a of data.assets) {
-    current[monthOf(a)] ??= [];
-    if (used.has(a.id)) current[monthOf(a)].push(a.id);
-  }
-  localStorage.setItem(pickKey(), JSON.stringify(current));
+  store(pickKey(), JSON.stringify(picksFrom(project.slides)));
   openPicker();
 }
 const pool = (all) => (all ? data.assets.filter((a) => project.filters.partners || !a.p) : applyFilters(data.assets, project.filters));
@@ -658,7 +775,7 @@ function pickMedia(slide) {
   chosen = slide.photos.map((p) => ({ ...p }));
   $('fMonth').value = '';
   showGrid(true);
-  $('picker').showModal();
+  openDialog($('picker'));
 }
 function showGrid(reset) {
   if (reset) {
@@ -765,12 +882,24 @@ canvas.onwheel = (e) => {
 // ---------- lecture ----------
 // À appeler dans le geste de l'utilisateur, sinon iOS reste muet.
 function audio() {
-  audioCtx ??= new AudioContext();
+  if (!audioCtx) {
+    audioCtx = new AudioContext();
+    master = audioCtx.createGain();
+    master.connect(audioCtx.destination);
+    duck = audioCtx.createGain();
+    duck.connect(master);
+  }
   audioCtx.resume();
   return audioCtx;
 }
+function level(gain, target) {
+  if (gain.target === target) return;
+  gain.target = target;
+  gain.gain.setTargetAtTime(target, audioCtx.currentTime, 0.08);
+}
+const needsAudio = () => !!music || (project.sound && project.slides.some((s) => s.photos.some((p) => p.v)));
 function stopAudio() { audioNode?.stop(); audioNode = null; }
-function startAudio(from, output) {
+function startAudio(from) {
   stopAudio();
   if (!music?.buffer) return;
   const gain = audioCtx.createGain();
@@ -784,11 +913,11 @@ function startAudio(from, output) {
   audioNode.buffer = music.buffer;
   audioNode.loop = true;
   audioNode.connect(gain);
-  gain.connect(audioCtx.destination);
-  if (output) gain.connect(output);
+  gain.connect(duck);
   audioNode.start(0, from % music.buffer.duration);
 }
-let recorder = null, waiting = false, frame = 0, job = 0;
+let recorder = null, output = null, waiting = false, stalled = 0, frame = 0, job = 0;
+let replaced = new Set();
 function hold(on) {
   if (waiting === on) return;
   waiting = on;
@@ -800,8 +929,17 @@ function run(onEnd) {
   cancelAnimationFrame(frame);
   const tick = (now) => {
     if (!playing) return;
-    const pending = at(time).slide.photos.some((ref) => { const item = itemOf(ref); return !item.done || (ref.v && item.node.seeking); });
-    hold(pending || document.hidden);
+    const { slide, i } = at(time);
+    const late = slide.photos.map(itemOf).filter((item) => !item.done || (item.video && item.node.seeking));
+    stalled = late.length ? stalled || now : 0;
+    // réseau coupé au milieu d'une vidéo : son image fixe prend le relais au lieu de tout bloquer
+    if (stalled && now - stalled > 20000) for (const item of late) if (item.video && item.done) item.failed = true;
+    hold(late.length > 0 || document.hidden);
+    if (recording) {
+      if (slide.photos.some((ref) => load(urlOf(ref), ref.v).failed)) replaced.add(i + 1);
+      const message = `Enregistrement : reste ${clockText(total() - time)}. Gardez l’écran allumé et cette page au premier plan.`;
+      if ($('status').textContent !== message) $('status').textContent = message;
+    }
     if (!waiting) time = Math.min(total(), time + Math.min(0.25, (now - last) / 1000));
     last = now;
     render();
@@ -809,6 +947,7 @@ function run(onEnd) {
     else { stop(); onEnd?.(); }
   };
   playing = true;
+  stalled = 0;
   $('play').textContent = '❚❚';
   frame = requestAnimationFrame(tick);
 }
@@ -820,11 +959,17 @@ function stop() {
   stopAudio();
   render();
 }
-function toggle() {
+async function toggle() {
   if (recording || !project.slides.length) return;
   if (playing) return stop();
   if (time >= total() - 0.05) time = 0;
-  if (music) audio();
+  if (needsAudio()) audio();
+  if (music && !music.buffer) {
+    $('status').textContent = 'Préparation de la musique…';
+    await decodeMusic();
+    $('status').textContent = '';
+    if (playing || recording || view !== 'editor') return;
+  }
   startAudio(time);
   run();
 }
@@ -836,6 +981,8 @@ function endExport(message) {
   stop();
   recording = false;
   recorder = null;
+  if (output) master.disconnect(output);
+  output = null;
   audioCtx?.resume();
   for (const node of locked()) node.inert = false;
   $('export').textContent = 'Exporter';
@@ -851,7 +998,10 @@ async function exportVideo() {
   const type = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find((t) => window.MediaRecorder?.isTypeSupported(t));
   if (!type || !canvas.captureStream) return alert('Ce navigateur ne sait pas enregistrer de vidéo.');
   stop();
-  const output = music?.buffer ? audio().createMediaStreamDestination() : null;
+  if (needsAudio()) {
+    output = audio().createMediaStreamDestination();
+    master.connect(output);
+  }
   const mine = ++job;
   recording = true;
   openTab(null);
@@ -860,9 +1010,12 @@ async function exportVideo() {
   for (const node of locked()) node.inert = true;
   $('status').textContent = 'Préparation…';
   time = 0;
+  replaced = new Set();
+  // une vidéo abandonnée pendant l'aperçu a droit à un nouvel essai
+  for (const [url, item] of cache) if (item.failed) { item.gain?.disconnect(); cache.delete(url); }
   playing = true;
   render();
-  await Promise.all([...around(0).map((r) => itemOf(r).ready), document.fonts.ready]);
+  await Promise.all([decodeMusic(), ...around(0).map((r) => itemOf(r).ready), document.fonts.ready]);
   if (mine !== job) return;
 
   try {
@@ -875,20 +1028,19 @@ async function exportVideo() {
       const blob = new Blob(chunks, { type });
       const name = `wrapped-${project.year}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
       const completed = time >= total() - 0.01;
-      endExport(completed ? 'Vidéo prête (dossier Téléchargements ou Fichiers).' : 'Enregistrement interrompu : vidéo incomplète, relancez l’export.');
+      endExport(completed ? `Vidéo prête (dossier Téléchargements ou Fichiers).${replaced.size ? ` Média illisible ou trop lent, remplacé si possible par une image : diapo ${[...replaced].join(', ')}.` : ''}` : 'Enregistrement interrompu : vidéo incomplète, relancez l’export.');
       URL.revokeObjectURL($('result').href);
       Object.assign($('result'), { href: URL.createObjectURL(blob), download: name, hidden: false });
       $('result').click(); // si le navigateur bloque, le bouton reste affiché
     };
-    $('status').textContent = 'Enregistrement en temps réel : gardez l’écran allumé et cette page au premier plan.';
     recorder.start(1000);
-    startAudio(0, output);
+    startAudio(0);
     run(() => recorder.stop());
   } catch (error) {
     endExport(`Export impossible : ${error.message}`);
   }
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) recording ? hold(true) : stop(); });
+document.addEventListener('visibilitychange', () => { stalled = 0; if (document.hidden) recording ? hold(true) : stop(); });
 
 function download(blob, name) {
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
@@ -906,21 +1058,23 @@ $('partners').onchange = (e) => {
   if (data) facets();
   summary();
 };
-for (const box of document.querySelectorAll('[data-group]')) {
-  const key = box.dataset.group;
-  const paint = () => { for (const b of box.children) b.classList.toggle('on', b.dataset.value === choice[key]); };
-  for (const b of box.children) b.onclick = () => { choice[key] = b.dataset.value; localStorage.setItem('wrapped-choice', JSON.stringify(choice)); paint(); };
-  paint();
+function paintChoice() {
+  for (const b of document.querySelectorAll('[data-group] button')) b.classList.toggle('on', b.dataset.value === choice.format);
+  store('wrapped-choice', JSON.stringify(choice));
 }
+for (const b of document.querySelectorAll('[data-group] button')) b.onclick = () => { choice.format = b.dataset.value; paintChoice(); };
+paintChoice();
 $('create').onclick = openPicker;
 $('resume').onclick = () => showEditor(JSON.parse(localStorage.getItem(projectKey(data.year))));
 $('pickBack').onclick = backToStart;
 $('now').onclick = createVideo;
 $('prev').onclick = () => { const keys = [...byMonth.keys()]; showMonth(keys[keys.indexOf(month) - 1]); };
 $('next').onclick = () => { const keys = [...byMonth.keys()]; const next = keys[keys.indexOf(month) + 1]; next ? showMonth(next) : createVideo(); };
-$('propose').onclick = () => setPicks(proposal(month));
-$('all').onclick = () => setPicks([...picksOf(month), ...monthList.map((a) => a.id)].filter((id, i, ids) => ids.indexOf(id) === i));
-$('none').onclick = () => setPicks([]);
+$('propose').onclick = () => setAllPicks(proposal(month));
+// avec ★ ou ▶, seuls les médias affichés sont concernés
+$('all').onclick = () => setAllPicks([...new Set([...picksOf(month), ...monthList.map((a) => a.id)])]);
+$('none').onclick = () => { const ids = picksOf(month); for (const a of monthList) ids.delete(a.id); setAllPicks([...ids]); };
+$('undoPick').onclick = () => undoPick();
 for (const [id, key] of [['onlyFav', 'fav'], ['onlyVideo', 'video']]) $(id).onclick = () => { only[key] = !only[key]; $(id).classList.toggle('on', only[key]); fillDays(); };
 $('days').onscroll = (e) => { const d = e.target; if (d.scrollTop + d.clientHeight > d.scrollHeight - 600 && shown < monthList.length) moreDays(); };
 $('previewClose').onclick = () => $('preview').close();
@@ -944,15 +1098,57 @@ for (const b of $('tabs').children) b.onclick = () => openTab(tab === b.dataset.
 for (const b of document.querySelectorAll('.theme')) b.onclick = theme;
 new ResizeObserver(() => render()).observe($('screen'));
 
-for (const input of document.querySelectorAll('.music')) input.onchange = async (e) => {
+// ---------- musique ----------
+// Gardée dans IndexedDB : elle est retrouvée à la prochaine visite.
+const disk = (mode, use) => new Promise((resolve, reject) => {
+  const open = indexedDB.open('wrapped', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('files');
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const action = open.result.transaction('files', mode);
+    const request = use(action.objectStore('files'));
+    action.oncomplete = () => { open.result.close(); resolve(request.result); };
+    action.onerror = action.onabort = () => { open.result.close(); reject(action.error); };
+  };
+});
+function paintMusic(message) {
+  $('musicName').textContent = message || music?.name || 'Aucune';
+  $('noMusic').hidden = !music;
+  if (view === 'editor' && !recording) inspector();
+}
+// Décodée seulement au montage : un morceau occupe environ 80 Mo une fois décodé.
+function decodeMusic() {
+  const mine = music;
+  if (!mine) return Promise.resolve();
+  mine.ready ??= new OfflineAudioContext(2, 1, 48000).decodeAudioData(mine.bytes.slice(0))
+    .then((buffer) => { mine.buffer = buffer; }, () => { if (music === mine) { music = null; paintMusic('Fichier audio illisible'); } });
+  return mine.ready;
+}
+function removeMusic() {
+  stop();
+  music = null;
+  disk('readwrite', (files) => files.delete('music')).catch(() => {});
+  paintMusic();
+}
+async function fitMusic() {
+  await decodeMusic();
+  if (music) setTotal(music.buffer.duration);
+}
+$('noMusic').onclick = removeMusic;
+document.querySelector('.music').onchange = async (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  const context = audio();
-  try { music = { name: file.name, buffer: await context.decodeAudioData(await file.arrayBuffer()) }; }
-  catch { music = null; }
-  for (const node of document.querySelectorAll('.musicName')) node.textContent = music?.name || 'Fichier audio illisible';
-  if (!$('editor').hidden) inspector();
+  stop();
+  const mine = music = { name: file.name, bytes: await file.arrayBuffer() };
+  e.target.value = ''; // le même fichier peut être rechoisi
+  paintMusic();
+  await decodeMusic();
+  if (music !== mine) return;
+  try { await disk('readwrite', (files) => files.put({ name: mine.name, bytes: mine.bytes }, 'music')); }
+  catch { paintMusic(`${mine.name} (à rajouter à la prochaine visite : stockage refusé)`); }
 };
+disk('readonly', (files) => files.get('music')).then((saved) => { if (saved && !music) { music = saved; paintMusic(); if (view === 'editor') decodeMusic(); } }).catch(() => {});
+
 $('load').onclick = () => $('projectFile').click();
 $('projectFile').onchange = async (e) => {
   try {
@@ -995,4 +1191,10 @@ $('years').replaceChildren(...Array.from({ length: 30 }, (_, i) => {
   return button(String(year), () => loadYear(year));
 }));
 document.fonts.load('700 20px GoogleSans');
-loadYear(lastFull);
+// après un rechargement, l'historique repart de l'écran de départ
+if (history.state?.depth) history.go(-history.state.depth);
+else history.replaceState({ screen: 'start', from: null, depth: 0 }, '');
+const last = stored('wrapped-last');
+Object.assign(filters, last?.filters);
+loadYear(last?.year || lastFull);
+$('years').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });

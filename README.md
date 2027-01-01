@@ -25,7 +25,7 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 
 1. **Filtres** : année, puis (facultatif) personnes, lieux, appareils photo. Toucher pour inclure, appui long pour exclure. La case « partenaires » ajoute leurs photos affichées dans votre chronologie.
 2. **Choix mois par mois** : une proposition est précochée. Toucher pour cocher, appui long pour voir en grand. « Créer la vidéo » à tout moment : les mois non ouverts gardent la proposition.
-3. **Montage** : chaque média choisi apparaît une fois, dans l'ordre, avec le mois et la ville.
+3. **Montage** : chaque média choisi apparaît une fois, dans l'ordre, avec le mois et la ville, entre une couverture et une carte de fin. Année, filtres et musique sont retrouvés à la visite suivante.
 
 ## Retoucher
 
@@ -35,7 +35,8 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 
 - Enregistré par le navigateur, en temps réel : 1 min de vidéo prend au moins 1 min. Écran allumé, page au premier plan.
 - MP4 si le navigateur le permet, sinon WebM. 720p par défaut sur téléphone.
-- Les extraits vidéo sont muets. La musique choisie n'est pas enregistrée dans le projet.
+- Extraits vidéo muets par défaut ; « Plus > Son des vidéos » garde leur son et baisse la musique pendant ce temps.
+- « Durée > Ajuster à la musique » cale la fin du film sur celle du morceau. La musique reste dans le navigateur, pas dans le projet sauvegardé.
 
 ## Mettre à jour
 

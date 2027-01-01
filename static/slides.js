@@ -1,7 +1,7 @@
 // Filtres, montage automatique et rendu canvas. L'aperçu et l'export partagent drawFrame().
 export const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
 export const COLORS = ['#0a0a0a', '#ffffff', '#4250af', '#fa2921', '#ed79b5', '#ffb400', '#1e83f7', '#18c249'];
-const XFADE = 0.35;
+export const XFADE = 0.35;
 
 export const newSlide = (type = 'photos', over = {}) => ({
   id: Math.random().toString(36).slice(2), type, dur: 2, lock: false, color: '#0a0a0a', trans: 'fade', fit: 'auto',
@@ -91,13 +91,18 @@ export function selectShots(list, filters, n) {
   return chosen.sort((x, y) => x.a.t.localeCompare(y.a.t));
 }
 
-// Répartit la durée voulue sur les diapos non verrouillées.
-export function fitDuration(slides, target, max = Infinity) {
-  const free = slides.filter((s) => !s.lock);
-  let rest = target - slides.filter((s) => s.lock).reduce((t, s) => t + s.dur, 0);
-  let sum = free.reduce((t, s) => t + s.dur, 0);
+// Répartit la durée voulue sur les diapos non verrouillées : 1 s au moins, cap(diapo) au plus.
+export function fitDuration(slides, target, cap = () => Infinity) {
+  const free = slides.filter((s) => !s.lock).map((s) => ({ s, dur: s.dur, cap: Math.max(1, cap(s)) }));
+  const rest = target - slides.filter((s) => s.lock).reduce((t, s) => t + s.dur, 0);
   if (!free.length || !(target > 0)) return;
-  for (const s of free) s.dur = +Math.min(max, Math.max(1, (s.dur * rest) / sum)).toFixed(2);
+  const scaled = (x, k) => Math.min(x.cap, Math.max(1, x.dur * k));
+  let lo = 0, hi = target / Math.min(...free.map((x) => x.dur));
+  for (let i = 0; i < 50; i++) {
+    const k = (lo + hi) / 2;
+    free.reduce((t, x) => t + scaled(x, k), 0) > rest ? hi = k : lo = k;
+  }
+  for (const x of free) x.s.dur = +scaled(x, lo).toFixed(2);
 }
 
 // Proposition pour un mois : environ √moments plans (10 au plus), favoris et temps forts d'abord.
@@ -109,9 +114,11 @@ export function suggest(list, filters) {
 }
 
 const clipDuration = (a) => (a.v ? Math.min(3, Math.max(1, a.dur)) : a.fav ? 3 : 2);
-export const filmDuration = (list) => (list.length ? 3 + list.reduce((t, a) => t + clipDuration(a), 0) : 0);
+export const filmDuration = (list) => (list.length ? 6 + list.reduce((t, a) => t + clipDuration(a), 0) : 0);
 
-// Tous les médias choisis, une fois chacun, dans l'ordre chronologique.
+const monthCaption = (a) => [MONTHS[Number(a.t.slice(5, 7)) - 1], a.city].filter(Boolean).join(' · ');
+
+// Tous les médias choisis, une fois chacun, dans l'ordre chronologique, entre une couverture et une carte de fin.
 export function autoSlides(list, { year, subtitle }) {
   if (!list.length) return [];
   const cover = list.find((a) => a.fav && !a.v) || list.find((a) => !a.v) || list[0];
@@ -124,35 +131,45 @@ export function autoSlides(list, { year, subtitle }) {
       photos: [photoRef(a)], dur: +clipDuration(a).toFixed(2),
       trans: first ? 'black' : 'fade',
       auto: true, // légende calculée, tant qu'elle n'est pas retouchée
-      title: first ? [MONTHS[Number(month.slice(5)) - 1], a.city].filter(Boolean).join(' · ') : '',
+      title: first ? monthCaption(a) : '',
     }));
   }
+  out.push(newSlide('title', { kicker: 'C’était', title: String(year), dur: 3, trans: 'black' }));
   return out;
 }
 
-// Après un changement de sélection, les diapos conservées gardent textes, cadrages et durées,
-// et les cartes ajoutées à la main restent à leur place.
-export function mergeSlides(old, fresh) {
-  const single = (s) => (s.type === 'photos' && s.photos.length === 1 ? s.photos[0].id : null);
-  const kept = new Map(old.filter(single).map((s) => [single(s), s]));
-  const out = fresh.map((s) => {
-    const before = kept.get(single(s));
-    if (!before) return s;
-    return before.auto ? { ...before, title: s.title, trans: s.trans } : { ...before, title: before.title || s.title };
-  });
-  const titled = old[0]?.type === 'title';
-  if (titled) {
-    // la couverture ne garde pas un média qui n'est plus choisi
-    const chosen = new Set(fresh.flatMap((s) => s.photos.map((p) => p.id)));
-    out[0] = old[0].photos.every((p) => chosen.has(p.id)) ? old[0] : { ...old[0], photos: fresh[0].photos };
-  }
+// Après un changement de sélection, le montage garde tout ce qui a été retouché : seuls les médias
+// décochés sont retirés (ceux des filtres en cours : `visible`) et les nouveaux insérés à leur date.
+export function mergeSlides(old, list, visible, byId) {
+  const chosen = new Set(list.map((a) => a.id));
+  const used = usedIn(old);
+  const gone = (p) => used.has(p.id) && visible.has(p.id) && !chosen.has(p.id);
+  const out = [];
   old.forEach((s, i) => {
-    if ((i === 0 && titled) || single(s)) return;
-    const before = old.slice(0, i).reverse().find((x) => out.includes(x));
-    out.splice(before ? out.indexOf(before) + 1 : out.length, 0, s);
+    const photos = s.photos.filter((p) => !gone(p));
+    if (photos.length === s.photos.length) out.push(s);
+    else if (photos.length) out.push({ ...s, photos });
+    else if (s.type === 'title') out.push({ ...s, photos: i === 0 ? [photoRef(list.find((a) => !a.v) || list[0])] : [] });
   });
-  return out;
+  const dated = (s) => (s.type === 'photos' && byId.get(s.photos[0]?.id)) || null;
+  for (const a of list) {
+    if (used.has(a.id)) continue;
+    let at = -1, best = '';
+    out.forEach((s, i) => { const t = dated(s)?.t; if (t && t <= a.t && t >= best) { at = i; best = t; } });
+    if (at < 0 && out[0]?.type === 'title') at = 0;
+    out.splice(at + 1, 0, newSlide('photos', { photos: [photoRef(a)], dur: +clipDuration(a).toFixed(2), auto: true }));
+  }
+  const months = new Set();
+  return out.map((s) => {
+    const a = dated(s);
+    if (!a) return s;
+    const first = !months.has(a.t.slice(0, 7));
+    months.add(a.t.slice(0, 7));
+    const title = first ? monthCaption(a) : '';
+    return s.auto && s.title !== title ? { ...s, title, trans: first ? 'black' : 'fade' } : s;
+  });
 }
+export const usedIn = (slides) => new Set(slides.filter((s) => s.type === 'photos').flatMap((s) => s.photos.map((p) => p.id)));
 
 const ease = (x) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
 const size = (m) => [m?.videoWidth || m?.naturalWidth || 0, m?.videoHeight || m?.naturalHeight || 0];
@@ -270,7 +287,8 @@ function drawSlide(ctx, slide, t, index, media, alpha) {
 }
 
 // Image du film : diapo `index` à `local` secondes, avec le plan précédent dessous pendant la transition.
-export function drawFrame(ctx, slides, index, local, media) {
+// `ending` : fondu au noir sur la dernière diapo.
+export function drawFrame(ctx, slides, index, local, media, ending) {
   const slide = slides[index];
   const previous = slides[index - 1];
   ctx.globalAlpha = 1;
@@ -284,5 +302,12 @@ export function drawFrame(ctx, slides, index, local, media) {
   } else {
     if (previous) drawSlide(ctx, previous, previous.dur, index - 1, media, 1);
     drawSlide(ctx, slide, local, index, media, x);
+  }
+  const fade = Math.min(1, slide.dur / 2), left = slide.dur - local;
+  if (ending && index === slides.length - 1 && left < fade) {
+    ctx.globalAlpha = 1 - left / fade;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.globalAlpha = 1;
   }
 }

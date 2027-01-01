@@ -30,7 +30,8 @@
     </div>
     <h2>Musique</h2>
     <label class="file">Choisir un fichier audio<input class="music" type="file" accept="audio/*" hidden></label>
-    <span class="musicName hint">Aucune</span>
+    <button id="noMusic" hidden>Retirer</button>
+    <span id="musicName" class="hint">Aucune</span>
     <p><button id="load">Importer un montage sauvegardé</button></p>
   </div>
   <footer>
@@ -59,7 +60,7 @@
   </div>
   <div id="days"></div>
   <footer>
-    <p id="tally" aria-live="polite"></p>
+    <div class="tally"><p id="tally" aria-live="polite"></p><button id="undoPick" hidden>↶ Annuler</button></div>
     <div class="chips"><button id="prev" class="big">‹</button><button id="next" class="primary big"></button></div>
   </footer>
 </section>
