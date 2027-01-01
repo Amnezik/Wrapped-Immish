@@ -36,7 +36,7 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 - Enregistré par le navigateur, en temps réel : 1 min de vidéo prend au moins 1 min. Écran allumé, page au premier plan.
 - MP4 si le navigateur le permet, sinon WebM. 720p par défaut sur téléphone.
 - Extraits vidéo muets par défaut ; « Plus > Son des vidéos » garde leur son et baisse la musique pendant ce temps.
-- « Durée > Ajuster à la musique » cale la fin du film sur celle du morceau. La musique reste dans le navigateur, pas dans le projet sauvegardé.
+- Musique choisie avant de créer le montage : son tempo est détecté et les changements de diapo tombent sur ses battements (points jaunes de la frise), même après une retouche. Densité ou désactivation dans « Durée > Aimanter au rythme ». La musique reste dans le navigateur, pas dans le projet sauvegardé.
 
 ## Mettre à jour
 

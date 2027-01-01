@@ -105,6 +105,31 @@ export function fitDuration(slides, target, cap = () => Infinity) {
   for (const x of free) x.s.dur = +scaled(x, lo).toFixed(2);
 }
 
+// Fait tomber chaque changement de diapo sur le battement le plus proche, sans dériver de la durée d'origine.
+// `length` : durée du morceau, qui reboucle ; cap(diapo) : durée à ne pas dépasser.
+export function snapToBeats(slides, beats, length, cap = () => Infinity) {
+  let start = 0, ideal = 0;
+  slides.forEach((s, i) => {
+    ideal += s.dur;
+    if (!s.lock) {
+      // un fondu change d'image en son milieu : il commence un peu avant le battement
+      const lead = slides[i + 1] && slides[i + 1].trans !== 'none' ? XFADE / 2 : 0;
+      const most = start + Math.max(s.dur, cap(s)) + 0.006;
+      let best = null;
+      for (let loop = Math.floor(start / length); loop * length <= ideal + length; loop++) {
+        for (const b of beats) {
+          const end = loop * length + b - lead;
+          if (end < start + 0.5 || end > most) continue;
+          if (best !== null && Math.abs(end - ideal) >= Math.abs(best - ideal)) { if (end > ideal) break; continue; }
+          best = end;
+        }
+      }
+      if (best !== null) s.dur = +(best - start).toFixed(2);
+    }
+    start += s.dur;
+  });
+}
+
 // Proposition pour un mois : environ √moments plans (10 au plus), favoris et temps forts d'abord.
 export function suggest(list, filters) {
   const usable = list.filter((a) => !a.v || a.dur >= 2); // un extrait trop court bouclerait

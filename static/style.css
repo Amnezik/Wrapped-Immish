@@ -78,6 +78,8 @@ canvas { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height
 #timeline li { position: relative; flex: none; height: 92px; border-radius: 10px; background: var(--surface) center/cover; border: 3px solid transparent; overflow: hidden; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #timeline li.sel { border-color: var(--primary); }
 #timeline li span { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 6px; font-size: 11px; white-space: nowrap; overflow: hidden; background: #000a; color: #fff; }
+/* repères des battements */
+#timeline.beats li::before { content: ""; position: absolute; inset: 0 0 auto; height: 12px; background: radial-gradient(circle, #ffb400 2.5px, transparent 3px) var(--first) 0 / var(--beat) 12px repeat-x #0008; }
 /* poignée de durée : tirer le bord droit (diapo sélectionnée au doigt, toutes à la souris) */
 #timeline li em { display: none; position: absolute; top: 0; right: 0; width: 26px; height: 100%; cursor: ew-resize; touch-action: none; background: var(--primary); }
 #timeline li em::after { content: ""; position: absolute; inset: 32% 9px; border-inline: 2px solid var(--on-primary); }

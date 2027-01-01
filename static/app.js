@@ -1,4 +1,5 @@
-import { applyFilters, autoSlides, cells, COLORS, drawFrame, filmDuration, fitDuration, isContained, mergeSlides, MONTHS, newSlide, photoRef, suggest, usedIn, XFADE } from './slides.js';
+import { everyBeat, findBeats } from './beats.js';
+import { applyFilters, autoSlides, cells, COLORS, drawFrame, filmDuration, fitDuration, isContained, mergeSlides, MONTHS, newSlide, photoRef, snapToBeats, suggest, usedIn, XFADE } from './slides.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
@@ -303,6 +304,7 @@ function showEditor(next, previous) {
   openTab(null);
   clearResult();
   refresh();
+  rebeat();
 }
 function backToStart() {
   stop();
@@ -468,7 +470,7 @@ function createVideo() {
   const slides = old?.length
     ? mergeSlides(old, list, new Set([...byMonth.values()].flat().map((a) => a.id)), new Map(data.assets.map((a) => [a.id, a])))
     : autoSlides(list, { year: data.year, subtitle: subtitle() });
-  showEditor({ ...stored(projectKey(data.year)), v: 2, year: data.year, filters: structuredClone(filters), format: choice.format, slides }, previous);
+  showEditor({ ...stored(projectKey(data.year)), v: 2, year: data.year, filters: structuredClone(filters), format: choice.format, beat: stored(projectKey(data.year))?.beat ?? (music ? 1 : 0), slides }, previous);
 }
 
 // ---------- historique et sauvegarde ----------
@@ -483,6 +485,7 @@ function save() {
   paintChoice();
 }
 function commit(redrawInspector = true) {
+  onBeat();
   const next = JSON.stringify(project);
   if (next !== snapshot) {
     clearResult();
@@ -602,13 +605,26 @@ const thumb = (li) => { li.style.backgroundImage = `url(/media/thumb/${li.datase
 const thumbs = new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) { thumb(e.target); thumbs.unobserve(e.target); }
 }, { root: $('timeline'), rootMargin: '0px 800px' });
-const width = (slide) => `${Math.max(76, slide.dur * 36)}px`;
+const SCALE = 44; // pixels par seconde
+const width = (slide) => `${Math.max(56, slide.dur * SCALE)}px`;
+// repères des battements sur la vignette
+function ticks(li, start, grid) {
+  const at = start % music.buffer.duration;
+  const next = grid.beats.find((b) => b >= at - 0.01) ?? grid.beats[0] + music.buffer.duration;
+  li.style.setProperty('--beat', `${grid.step * SCALE}px`);
+  li.style.setProperty('--first', `${(next - at - grid.step / 2) * SCALE - 3}px`);
+}
 function timeline() {
   const list = $('timeline');
   thumbs.disconnect();
+  const grid = rhythm();
+  let start = 0;
+  list.classList.toggle('beats', !!grid);
   list.replaceChildren(...project.slides.map((slide, i) => {
     const li = el('li', { className: sel.has(slide.id) ? 'sel' : '', draggable: !coarse });
     li.style.width = width(slide);
+    if (grid) ticks(li, start, grid);
+    start += slide.dur;
     li.style.backgroundColor = slide.color;
     if (slide.photos[0]) {
       li.dataset.thumb = slide.photos[0].id;
@@ -638,7 +654,9 @@ function timeline() {
       const x = e.clientX, dur = slide.dur;
       handle.setPointerCapture(e.pointerId);
       handle.onpointermove = (m) => {
-        slide.dur = Math.max(0.5, Math.round((dur + (m.clientX - x) / 36) * 10) / 10);
+        const before = slide.dur;
+        slide.dur = magnet(i, dur + (m.clientX - x) / SCALE);
+        if (grid && slide.dur !== before) navigator.vibrate?.(8);
         li.style.width = width(slide);
         label.textContent = `${slide.dur.toFixed(1)}s`;
       };
@@ -680,17 +698,71 @@ function setAll(key, value) {
   commit();
 }
 
-function setTotal(target) {
-  // une vidéo n'est pas allongée au-delà de ce qu'elle contient : elle bouclerait
+// une vidéo n'est pas allongée au-delà de ce qu'elle contient : elle bouclerait
+function longest() {
   const length = new Map(data?.assets.filter((a) => a.v).map((a) => [a.id, a.dur]));
-  fitDuration(project.slides, target, (s) => {
+  return (s) => {
     const clip = s.photos.length === 1 && s.photos[0].v && length.get(s.photos[0].id);
     return clip ? Math.max(s.dur, clip - s.photos[0].start) : Infinity;
-  });
+  };
+}
+// project.beat : un changement de diapo tous les n battements au plus serré, 0 = libre.
+// Recalé à chaque modification : le rythme tient quand on retouche le montage.
+function rhythm() {
+  if (!project?.beat || !music?.buffer) return null;
+  if (music.rhythm === undefined) {
+    const { buffer } = music;
+    music.rhythm = findBeats(Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) => buffer.getChannelData(i)), buffer.sampleRate);
+  }
+  if (!music.rhythm) return null;
+  const n = Number(project.beat);
+  if (music.grid?.n !== n) music.grid = { n, step: music.rhythm.step * n, beats: everyBeat(music.rhythm, n) };
+  return music.grid;
+}
+function onBeat(slides = project.slides) {
+  const grid = rhythm();
+  if (grid) snapToBeats(slides, grid.beats, music.buffer.duration, longest());
+}
+// Durée aimantée d'une diapo pendant qu'on tire sa poignée.
+function magnet(i, dur) {
+  if (!rhythm()) return Math.max(0.5, Math.round(dur * 10) / 10);
+  const slides = project.slides.slice(0, i + 2).map((s) => ({ ...s }));
+  slides[i].dur = Math.max(0.5, dur);
+  onBeat(slides);
+  return slides[i].dur;
+}
+// Musique choisie, changée ou montage rouvert : calage sur le morceau présent, sans étape d'annulation.
+async function rebeat() {
+  if (!project?.beat || !music || view !== 'editor' || recording) return;
+  $('status').textContent = 'Recherche du rythme…';
+  await decodeMusic();
+  await new Promise((resolve) => setTimeout(resolve, 50)); // laisse le message s'afficher
+  if (view !== 'editor' || recording) return;
+  const found = rhythm();
+  if (!found) project.beat = 0;
+  onBeat();
+  snapshot = JSON.stringify(project);
+  save();
+  refresh();
+  $('status').textContent = found ? `Diapos calées sur ${music.rhythm.bpm} BPM.` : 'Aucun rythme net dans ce morceau : durées libres.';
+}
+async function setBeat(n) {
+  stop();
+  project.beat = n;
+  if (n && music.rhythm === undefined) return rebeat();
   commit();
-  $('status').textContent = total() > target + 0.5
+  if (n && !rhythm()) rebeat();
+}
+
+function setTotal(target) {
+  fitDuration(project.slides, target, longest());
+  const least = total();
+  commit();
+  $('status').textContent = least > target + 0.5
     ? `Minimum ${clockText(Math.ceil(total()))} avec ${project.slides.length} diapos (1 s chacune) : supprimez-en pour raccourcir.`
-    : '';
+    : rhythm() && total() > target + 2 * rhythm().step
+      ? `Minimum ${clockText(total())} à ce rythme : choisissez plus de battements ou supprimez des diapos.`
+      : '';
 }
 
 function inspector() {
@@ -726,14 +798,17 @@ function inspector() {
   const textBox = group('text', 'Texte', ...names.map(([k, label]) => field(label, el('input', { value: slide[k], id: `in-${k}` }), (s, i) => { if (s[k] !== i.value) delete s.auto; s[k] = i.value; })),
     ...(many ? [el('p', { className: 'hint', textContent: 'Sélectionnez une seule diapo pour modifier son texte.' })] : []));
 
-  const step = (delta) => () => { for (const s of selected()) s.dur = Math.max(0.5, +(s.dur + delta).toFixed(1)); commit(); };
+  const unit = rhythm()?.step || 0.5; // un battement, ou une demi-seconde
+  const step = (sign) => () => { for (const s of selected()) s.dur = Math.max(0.5, +(s.dur + sign * unit).toFixed(2)); commit(); };
   const lock = el('input', { type: 'checkbox', checked: slide.lock });
   const timeBox = group('time', 'Durée et ordre',
-    actions(button('−', step(-0.5)), el('b', { textContent: `${slide.dur.toFixed(1)} s` }), button('+', step(0.5))),
+    actions(button('−', step(-1)), el('b', { textContent: `${slide.dur.toFixed(1)} s` }), button('+', step(1))),
     field('Verrouiller ', lock, (s, i) => { s.lock = i.checked; }),
     actions(button('◀ Avancer', () => shift(-1)), button('Reculer ▶', () => shift(1))),
     el('h2', { textContent: `Durée totale : ${clockText(total())}` }),
-    actions(...[15, 30, 60, 90, 180].map((s) => button(s < 60 ? `${s} s` : clockText(s), () => setTotal(s))), button('Ajuster à la musique', fitMusic, { disabled: !music })),
+    actions(...[15, 30, 60, 90, 180].map((s) => button(s < 60 ? `${s} s` : clockText(s), () => setTotal(s)))),
+    el('label', {}, `Aimanter au rythme${!music ? ' (ajoutez une musique)' : music.rhythm ? ` (${music.rhythm.bpm} BPM)` : ''}`,
+      Object.assign(dropdown(String((music && project.beat) || 0), [['0', 'Non, durées libres'], ['1', 'Chaque battement'], ['2', 'Un battement sur 2'], ['4', 'Un battement sur 4']]), { disabled: !music, onchange: (e) => setBeat(Number(e.target.value)) })),
     el('label', {}, 'Durée libre (secondes)', el('input', { type: 'number', inputMode: 'numeric', min: 3, value: Math.round(total()), onchange: (e) => setTotal(Number(e.target.value)) })),
     field('Transition', dropdown(slide.trans, [['fade', 'Fondu enchaîné'], ['black', 'Fondu au noir'], ['none', 'Coupe franche']]), (s, i) => { s.trans = i.value; }));
 
@@ -915,6 +990,7 @@ function startAudio(from) {
   audioNode.connect(gain);
   gain.connect(duck);
   audioNode.start(0, from % music.buffer.duration);
+  audioNode.origin = now - from;
 }
 let recorder = null, output = null, waiting = false, stalled = 0, frame = 0, job = 0;
 let replaced = new Set();
@@ -940,7 +1016,12 @@ function run(onEnd) {
       const message = `Enregistrement : reste ${clockText(total() - time)}. Gardez l’écran allumé et cette page au premier plan.`;
       if ($('status').textContent !== message) $('status').textContent = message;
     }
-    if (!waiting) time = Math.min(total(), time + Math.min(0.25, (now - last) / 1000));
+    if (!waiting) {
+      let next = time + Math.min(0.25, (now - last) / 1000);
+      // l'image suit l'horloge du son ; à l'écoute, on compte le retard du haut-parleur ou du casque
+      if (audioNode && audioCtx.state === 'running') next += 0.1 * (audioCtx.currentTime - audioNode.origin - (recording ? 0 : audioCtx.outputLatency || 0) - next);
+      time = Math.min(total(), Math.max(time, next));
+    }
     last = now;
     render();
     if (time < total()) frame = requestAnimationFrame(tick);
@@ -1017,6 +1098,7 @@ async function exportVideo() {
   render();
   await Promise.all([decodeMusic(), ...around(0).map((r) => itemOf(r).ready), document.fonts.ready]);
   if (mine !== job) return;
+  onBeat();
 
   try {
     const stream = canvas.captureStream(30);
@@ -1130,10 +1212,6 @@ function removeMusic() {
   disk('readwrite', (files) => files.delete('music')).catch(() => {});
   paintMusic();
 }
-async function fitMusic() {
-  await decodeMusic();
-  if (music) setTotal(music.buffer.duration);
-}
 $('noMusic').onclick = removeMusic;
 document.querySelector('.music').onchange = async (e) => {
   const file = e.target.files[0];
@@ -1144,10 +1222,11 @@ document.querySelector('.music').onchange = async (e) => {
   paintMusic();
   await decodeMusic();
   if (music !== mine) return;
+  rebeat();
   try { await disk('readwrite', (files) => files.put({ name: mine.name, bytes: mine.bytes }, 'music')); }
   catch { paintMusic(`${mine.name} (à rajouter à la prochaine visite : stockage refusé)`); }
 };
-disk('readonly', (files) => files.get('music')).then((saved) => { if (saved && !music) { music = saved; paintMusic(); if (view === 'editor') decodeMusic(); } }).catch(() => {});
+disk('readonly', (files) => files.get('music')).then((saved) => { if (saved && !music) { music = saved; paintMusic(); if (view === 'editor') rebeat(); } }).catch(() => {});
 
 $('load').onclick = () => $('projectFile').click();
 $('projectFile').onchange = async (e) => {
