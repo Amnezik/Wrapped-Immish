@@ -100,27 +100,57 @@ export function fitDuration(slides, target, max = Infinity) {
   for (const s of free) s.dur = +Math.min(max, Math.max(1, (s.dur * rest) / sum)).toFixed(2);
 }
 
-export function autoSlides(list, filters, { year, seconds, subtitle }) {
-  if (!list.length) return [];
+// Proposition pour un mois : environ √moments plans (10 au plus), favoris et temps forts d'abord.
+export function suggest(list, filters) {
   const usable = list.filter((a) => !a.v || a.dur >= 2); // un extrait trop court bouclerait
-  if (usable.length) list = usable;
-  const shots = selectShots(list, filters, Math.max(1, Math.round((seconds - 7) / 2.2)));
-  const best = [...shots].sort((x, y) => y.score - x.score);
-  const cover = best.find((s) => !s.a.v) || best[0];
-  const out = [newSlide('title', { title: String(year), sub: subtitle || 'en images', photos: [photoRef(cover.a)], dur: 3, trans: 'none' })];
+  if (!usable.length) return [];
+  const moments = new Set(score(usable, filters).map((s) => s.moment)).size;
+  return selectShots(usable, filters, Math.min(10, Math.ceil(Math.sqrt(moments)))).map((s) => s.a);
+}
+
+const clipDuration = (a) => (a.v ? Math.min(3, Math.max(1, a.dur)) : a.fav ? 3 : 2);
+export const filmDuration = (list) => (list.length ? 3 + list.reduce((t, a) => t + clipDuration(a), 0) : 0);
+
+// Tous les médias choisis, une fois chacun, dans l'ordre chronologique.
+export function autoSlides(list, { year, subtitle }) {
+  if (!list.length) return [];
+  const cover = list.find((a) => a.fav && !a.v) || list.find((a) => !a.v) || list[0];
+  const out = [newSlide('title', { title: String(year), sub: subtitle || 'en images', photos: [photoRef(cover)], dur: 3, trans: 'none' })];
   let month = '';
-  for (const { a } of shots.length > 1 ? shots : []) { // un seul média : le titre suffit
+  for (const a of list) {
     const first = a.t.slice(0, 7) !== month;
     month = a.t.slice(0, 7);
     out.push(newSlide('photos', {
-      photos: [photoRef(a)], dur: a.v ? 3 : a.fav ? 3 : 2,
+      photos: [photoRef(a)], dur: +clipDuration(a).toFixed(2),
       trans: first ? 'black' : 'fade',
+      auto: true, // légende calculée, tant qu'elle n'est pas retouchée
       title: first ? [MONTHS[Number(month.slice(5)) - 1], a.city].filter(Boolean).join(' · ') : '',
     }));
   }
-  const finale = best.filter((s) => !s.a.v).slice(0, 6).sort((x, y) => x.a.t.localeCompare(y.a.t));
-  if (shots.length >= 8 && finale.length > 1) out.push(newSlide('photos', { title: String(year), photos: finale.map((s) => photoRef(s.a)), dur: 4 }));
-  fitDuration(out, seconds, 5); // peu de médias : film plus court plutôt que des plans interminables
+  return out;
+}
+
+// Après un changement de sélection, les diapos conservées gardent textes, cadrages et durées,
+// et les cartes ajoutées à la main restent à leur place.
+export function mergeSlides(old, fresh) {
+  const single = (s) => (s.type === 'photos' && s.photos.length === 1 ? s.photos[0].id : null);
+  const kept = new Map(old.filter(single).map((s) => [single(s), s]));
+  const out = fresh.map((s) => {
+    const before = kept.get(single(s));
+    if (!before) return s;
+    return before.auto ? { ...before, title: s.title, trans: s.trans } : { ...before, title: before.title || s.title };
+  });
+  const titled = old[0]?.type === 'title';
+  if (titled) {
+    // la couverture ne garde pas un média qui n'est plus choisi
+    const chosen = new Set(fresh.flatMap((s) => s.photos.map((p) => p.id)));
+    out[0] = old[0].photos.every((p) => chosen.has(p.id)) ? old[0] : { ...old[0], photos: fresh[0].photos };
+  }
+  old.forEach((s, i) => {
+    if ((i === 0 && titled) || single(s)) return;
+    const before = old.slice(0, i).reverse().find((x) => out.includes(x));
+    out.splice(before ? out.indexOf(before) + 1 : out.length, 0, s);
+  });
   return out;
 }
 

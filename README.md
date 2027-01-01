@@ -23,16 +23,19 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 
 ## Créer
 
-1. Choisissez l'année, puis (facultatif) des personnes, des lieux, des appareils photo : l'un **ou** l'autre dans une catégorie, les deux à la fois entre catégories. Appui long (ou clic droit) : exclure une personne, un lieu ou un appareil.
-
-La case « Inclure les photos des partenaires » (décochée par défaut) ajoute celles des partenaires affichés dans votre chronologie Immich. Les personnes de même nom sont regroupées.
-2. Choisissez format, durée et musique, puis « Créer ma vidéo ».
-
-Le montage écarte les rafales, répartit les plans sur les mois, privilégie les favoris et affiche le mois et la ville.
+1. **Filtres** : année, puis (facultatif) personnes, lieux, appareils photo. Toucher pour inclure, appui long pour exclure. La case « partenaires » ajoute leurs photos affichées dans votre chronologie.
+2. **Choix mois par mois** : une proposition est précochée. Toucher pour cocher, appui long pour voir en grand. « Créer la vidéo » à tout moment : les mois non ouverts gardent la proposition.
+3. **Montage** : chaque média choisi apparaît une fois, dans l'ordre, avec le mois et la ville.
 
 ## Retoucher
 
-Appui long sur une diapo de la frise : la supprimer. Médias, textes, cartes titre, ordre, durées (préréglage ou libre), transitions, cadrage (glisser, pincer), sélection multiple, annulation. Un montage est sauvegardé dans le navigateur par année et jeu de filtres ; export et import en JSON.
+« Plus > Modifier ma sélection » revient au choix des médias en conservant textes et cadrages. Appui long sur une diapo de la frise : la supprimer. Aussi : cartes titre, ordre, durées, transitions, cadrage (glisser, pincer), annulation, export et import JSON.
+
+## Application Android (Android 10 ou plus)
+
+Elle affiche votre serveur : le conteneur Docker reste nécessaire. Depuis le téléphone, ouvrez `http://IP_DU_NAS:PORT/immich-wrapped.apk`, installez, puis saisissez `IP_DU_NAS:PORT`. En plus du navigateur : vidéo enregistrée dans la galerie, partage, écran maintenu allumé pendant l'export, bouton retour.
+
+L'interface se met à jour avec le conteneur ; l'APK n'est à réinstaller que si son code (`android/`) change. Pour la reconstruire, voir `android/build.sh` (même clé de signature exigée).
 
 ## Export vidéo
 

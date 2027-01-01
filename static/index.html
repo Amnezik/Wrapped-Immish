@@ -12,6 +12,7 @@
   <header>
     <div class="brand"><span class="dots"><i></i><i></i><i></i><i></i><i></i></span>immich <b>wrapped</b></div>
     <span class="grow"></span>
+    <button id="server" hidden>Serveur</button>
     <button id="load">Importer</button>
     <button class="theme" aria-label="Thème clair ou sombre">◐</button>
   </header>
@@ -29,10 +30,6 @@
       <button data-value="1920x1080">16:9 paysage</button>
       <button data-value="1080x1080">1:1 carré</button>
     </div>
-    <h2>Durée</h2>
-    <div class="chips" data-group="seconds">
-      <button data-value="30">30 s</button><button data-value="60">1 min</button><button data-value="90">1 min 30</button><button data-value="180">3 min</button>
-    </div>
     <h2>Musique</h2>
     <label class="file">Choisir un fichier audio<input class="music" type="file" accept="audio/*" hidden></label>
     <span class="musicName hint">Aucune</span>
@@ -40,9 +37,31 @@
   <footer>
     <p id="count" aria-live="polite"></p>
     <div class="chips">
-      <button id="restart" hidden>Recommencer</button>
-      <button id="create" class="primary big" disabled>Créer ma vidéo</button>
+      <button id="resume" class="big" hidden>Reprendre mon montage</button>
+      <button id="create" class="primary big" disabled>Choisir mes photos</button>
     </div>
+  </footer>
+</section>
+
+<section id="pick" hidden>
+  <header>
+    <button id="pickBack">‹ Filtres</button>
+    <b id="pickTitle"></b>
+    <span class="grow"></span>
+    <button id="now" class="primary">Créer la vidéo</button>
+  </header>
+  <div id="months" class="chips row"></div>
+  <div class="chips row tools">
+    <button id="propose">Proposition</button>
+    <button id="all">Tout</button>
+    <button id="none">Aucun</button>
+    <button id="onlyFav">★ Favoris</button>
+    <button id="onlyVideo">▶ Vidéos</button>
+  </div>
+  <div id="days"></div>
+  <footer>
+    <p id="tally" aria-live="polite"></p>
+    <div class="chips"><button id="prev" class="big">‹</button><button id="next" class="primary big"></button></div>
   </footer>
 </section>
 
@@ -64,6 +83,7 @@
     </div>
     <p id="status" role="status"></p>
     <a id="result" class="file primary" hidden>Télécharger la vidéo</a>
+    <button id="share" hidden>Partager</button>
   </div>
   <div id="strip"><ol id="timeline"></ol><button id="add" aria-label="Ajouter une diapo">＋</button></div>
   <nav id="tabs">
@@ -87,6 +107,10 @@
     <span id="picked" class="hint grow"></span>
     <button id="cancel">Annuler</button><button id="ok" class="primary">Valider</button>
   </div>
+</dialog>
+<dialog id="preview">
+  <div id="previewBox"></div>
+  <div class="chips end"><button id="previewClose">Fermer</button><button id="previewPick" class="primary"></button></div>
 </dialog>
 <input id="projectFile" type="file" accept="application/json" hidden>
 <script type="module" src="app.js"></script>

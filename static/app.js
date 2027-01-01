@@ -1,9 +1,10 @@
-import { applyFilters, autoSlides, cells, COLORS, drawFrame, fitDuration, isContained, MONTHS, newSlide, photoRef } from './slides.js';
+import { applyFilters, autoSlides, cells, COLORS, drawFrame, filmDuration, fitDuration, isContained, mergeSlides, MONTHS, newSlide, photoRef, suggest } from './slides.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const coarse = matchMedia('(pointer: coarse)').matches;
+const app = window.Android; // présent uniquement dans l'APK
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -15,7 +16,7 @@ const clockText = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).pad
 let data = null;
 const emptyFilters = () => ({ people: [], places: [], cameras: [], noPeople: [], noPlaces: [], noCameras: [], partners: false });
 const filters = emptyFilters();
-const choice = { format: '1080x1920', seconds: '60', ...JSON.parse(localStorage.getItem('wrapped-choice') || '{}') };
+const choice = { format: '1080x1920', ...JSON.parse(localStorage.getItem('wrapped-choice') || '{}') };
 let project = null;
 let sel = new Set(), multi = false;
 let time = 0, playing = false, recording = false;
@@ -177,10 +178,8 @@ function summary() {
   const videos = list.filter((a) => a.v).length;
   $('count').textContent = !data ? '' : list.length ? `${list.length - videos} photos · ${videos} vidéos` : data.assets.some((a) => filters.partners || !a.p) ? 'Aucun média : retirez un filtre.' : `Aucun média en ${data.year}.`;
   const saved = data && localStorage.getItem(projectKey(data.year));
-  $('create').disabled = !list.length && !saved;
-  $('create').textContent = saved ? 'Reprendre mon montage' : 'Créer ma vidéo';
-  $('restart').hidden = !saved || !list.length;
-  if (saved && list.length) $('count').textContent += ' · « Reprendre » garde le montage ; durée et format s’appliquent avec « Recommencer ».';
+  $('create').disabled = !list.length;
+  $('resume').hidden = !saved;
 }
 function subtitle() {
   const short = (values) => (values.length > 3 ? [...values.slice(0, 3), '…'] : values).join(', ');
@@ -221,9 +220,6 @@ async function loadYear(year) {
   return true;
 }
 
-function build() {
-  return { v: 2, year: data.year, filters: structuredClone(filters), format: choice.format, slides: autoSlides(filtered(), filters, { year: data.year, seconds: Number(choice.seconds), subtitle: subtitle() }) };
-}
 function showEditor(next, previous) {
   project = next;
   snapshot = JSON.stringify(project);
@@ -243,12 +239,138 @@ function showEditor(next, previous) {
 function backToStart() {
   stop();
   $('editor').hidden = true;
+  $('pick').hidden = true;
   $('start').hidden = false;
   summary();
 }
 
+// ---------- choix mois par mois ----------
+// Chaque jeu de filtres a sa sélection, comme il a son montage.
+let picks = {}, month = '', byMonth = new Map(), only = { fav: false, video: false }, shown = 0, monthList = [];
+const pickKey = () => `picks-${projectKey(data.year)}`;
+const monthOf = (a) => a.t.slice(5, 7);
+// un mois jamais ouvert garde la proposition (mémorisée : elle sert à chaque toucher)
+let proposals = new Map();
+const proposal = (m) => proposals.get(m) ?? proposals.set(m, suggest(byMonth.get(m), filters).map((a) => a.id)).get(m);
+const picksOf = (m) => new Set(picks[m] ?? proposal(m));
+const chosenAssets = () => [...byMonth.keys()].flatMap((m) => { const ids = picksOf(m); return byMonth.get(m).filter((a) => ids.has(a.id)); });
+
+function openPicker() {
+  stop();
+  byMonth = new Map();
+  proposals = new Map();
+  for (const a of filtered()) {
+    if (!byMonth.has(monthOf(a))) byMonth.set(monthOf(a), []);
+    byMonth.get(monthOf(a)).push(a);
+  }
+  if (!byMonth.size) return backToStart();
+  picks = JSON.parse(localStorage.getItem(pickKey()) || '{}');
+  const saved = localStorage.getItem(`${pickKey()}-month`);
+  $('start').hidden = true;
+  $('editor').hidden = true;
+  $('pick').hidden = false;
+  showMonth(byMonth.has(saved) ? saved : byMonth.keys().next().value);
+}
+function savePicks() {
+  try { localStorage.setItem(pickKey(), JSON.stringify(picks)); }
+  catch { $('tally').textContent = 'Stockage du navigateur plein : sélection non enregistrée.'; }
+}
+// les choix masqués par les filtres du moment sont conservés
+function setPicks(ids) {
+  const visible = new Set(byMonth.get(month).map((a) => a.id));
+  picks[month] = [...(picks[month] || []).filter((id) => !visible.has(id)), ...ids.filter((id) => visible.has(id))];
+  savePicks();
+  paintPicks();
+}
+function showMonth(next) {
+  month = next;
+  localStorage.setItem(`${pickKey()}-month`, month);
+  if (!picks[month]) { picks[month] = [...picksOf(month)]; savePicks(); }
+  $('pickTitle').textContent = `${MONTHS[month - 1]} ${data.year}`;
+  fillDays();
+}
+function fillDays() {
+  monthList = byMonth.get(month).filter((a) => (!only.fav || a.fav) && (!only.video || a.v));
+  shown = 0;
+  $('days').replaceChildren();
+  $('days').scrollTop = 0;
+  moreDays();
+  paintPicks();
+}
+// par paquets : un mois peut compter des milliers de médias
+function moreDays() {
+  for (const a of monthList.slice(shown, shown + 120)) {
+    const day = a.t.slice(0, 10);
+    if ($('days').lastElementChild?.dataset.day !== day) {
+      const label = new Date(`${day}T12:00`).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric' });
+      $('days').append(el('h2', { textContent: [label, a.city].filter(Boolean).join(' · ') }), el('div', { className: 'day' }));
+      $('days').lastElementChild.dataset.day = day;
+    }
+    $('days').lastElementChild.append(tile(a));
+  }
+  shown += 120;
+}
+function tile(a) {
+  const node = el('button', { className: 'tile' }, el('img', { src: `/media/thumb/${a.id}`, alt: a.t.replace('T', ' '), loading: 'lazy' }));
+  node.dataset.id = a.id;
+  if (a.v) node.append(el('i', { textContent: `▶ ${clockText(a.dur)}` }));
+  let timer, held = false, start;
+  const cancel = () => clearTimeout(timer);
+  const long = () => { cancel(); held = true; navigator.vibrate?.(30); preview(a); };
+  node.onpointerdown = (e) => { held = false; start = e; cancel(); if (e.button === 0) timer = setTimeout(long, 500); };
+  node.onpointermove = (e) => { if (start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 10) cancel(); };
+  node.onpointerup = node.onpointercancel = node.onpointerleave = cancel;
+  node.oncontextmenu = (e) => { e.preventDefault(); if (!held) long(); };
+  node.onclick = () => { if (!held) togglePick(a.id); held = false; };
+  return node;
+}
+function togglePick(id) {
+  const ids = picksOf(month);
+  ids.has(id) ? ids.delete(id) : ids.add(id);
+  setPicks([...ids]);
+}
+function preview(a) {
+  const node = a.v
+    ? el('video', { src: `/media/video/${a.id}`, controls: true, autoplay: true, muted: true, playsInline: true })
+    : el('img', { src: `/media/preview/${a.id}`, alt: '' });
+  $('previewBox').replaceChildren(node);
+  const label = () => { $('previewPick').textContent = picksOf(month).has(a.id) ? 'Retirer' : 'Choisir'; };
+  $('previewPick').onclick = () => { togglePick(a.id); label(); };
+  label();
+  $('preview').showModal();
+}
+function paintPicks() {
+  const ids = picksOf(month);
+  for (const node of $('days').querySelectorAll('.tile')) {
+    node.classList.toggle('on', ids.has(node.dataset.id));
+    node.setAttribute('aria-pressed', ids.has(node.dataset.id));
+  }
+  const keys = [...byMonth.keys()];
+  $('months').replaceChildren(...keys.map((m) => {
+    const count = picks[m] ? byMonth.get(m).filter((a) => picks[m].includes(a.id)).length : null;
+    return button(MONTHS[m - 1].slice(0, 4), () => showMonth(m), { className: m === month ? 'on' : '' }, el('small', { textContent: count ?? '·' }));
+  }));
+  $('months').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  const all = chosenAssets();
+  $('tally').textContent = `${byMonth.get(month).filter((a) => ids.has(a.id)).length} choisis ce mois · film : ${all.length} médias, ≈ ${clockText(filmDuration(all))}`;
+  $('now').disabled = !all.length;
+  const i = keys.indexOf(month);
+  $('prev').disabled = i === 0;
+  $('next').textContent = i === keys.length - 1 ? 'Créer la vidéo' : `${MONTHS[keys[i + 1] - 1]} ›`;
+}
+function createVideo() {
+  const list = chosenAssets();
+  if (!list.length) return;
+  const previous = localStorage.getItem(projectKey(data.year));
+  const fresh = autoSlides(list, { year: data.year, subtitle: subtitle() });
+  const old = previous && JSON.parse(previous);
+  $('pick').hidden = true;
+  showEditor({ v: 2, year: data.year, filters: structuredClone(filters), format: choice.format, slides: old ? mergeSlides(old.slides, fresh) : fresh }, previous);
+}
+
 // ---------- historique et sauvegarde ----------
 function clearResult() {
+  $('share').hidden = true;
   $('result').hidden = true;
   $('status').textContent = '';
 }
@@ -421,7 +543,7 @@ function openTab(name) {
   $('inspector').dataset.show = name || '';
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === name);
 }
-const button = (textContent, onclick, extra = {}) => el('button', { textContent, onclick, ...extra });
+const button = (textContent, onclick, extra = {}, ...children) => el('button', { textContent, onclick, ...extra }, ...children);
 const actions = (...nodes) => el('div', { className: 'chips actions' }, ...nodes);
 const group = (name, title, ...nodes) => {
   const box = el('div', {}, el('h2', { textContent: title }), ...nodes);
@@ -461,7 +583,7 @@ function inspector() {
     field('Qualité', dropdown(String(quality()), [['720', '720p (conseillé sur téléphone)'], ['1080', '1080p']]), (_, i) => { localStorage.setItem('wrapped-quality', i.value); }),
     actions(
       button(music ? `Musique : ${music.name}` : 'Ajouter une musique', () => document.querySelector('.music').click()),
-      button('Remontage automatique', remontage, { disabled: !data }),
+      button('Modifier ma sélection', editPicks, { disabled: !data }),
       button('Sauvegarder', () => download(new Blob([snapshot], { type: 'application/json' }), `wrapped-${project.year}.json`)),
       button('Importer', () => $('projectFile').click()),
       button('Thème', theme)));
@@ -480,7 +602,7 @@ function inspector() {
     el('p', { className: 'hint', textContent: 'Sur l’aperçu : glisser pour recadrer, pincer ou molette pour zoomer.' }));
 
   const names = many ? [] : slide.type === 'title' ? [['kicker', 'Surtitre'], ['title', 'Titre'], ['sub', 'Sous-titre']] : [['title', 'Légende'], ['sub', 'Deuxième ligne']];
-  const textBox = group('text', 'Texte', ...names.map(([k, label]) => field(label, el('input', { value: slide[k], id: `in-${k}` }), (s, i) => { s[k] = i.value; })),
+  const textBox = group('text', 'Texte', ...names.map(([k, label]) => field(label, el('input', { value: slide[k], id: `in-${k}` }), (s, i) => { if (s[k] !== i.value) delete s.auto; s[k] = i.value; })),
     ...(many ? [el('p', { className: 'hint', textContent: 'Sélectionnez une seule diapo pour modifier son texte.' })] : []));
 
   const step = (delta) => () => { for (const s of selected()) s.dur = Math.max(0.5, +(s.dur + delta).toFixed(1)); commit(); };
@@ -511,15 +633,16 @@ function inspector() {
   box.replaceChildren(mediaBox, textBox, timeBox, more, general);
   box.scrollTop = scroll;
 }
-function remontage() {
+function editPicks() {
   Object.assign(filters, emptyFilters(), structuredClone(project.filters));
-  const next = build();
-  next.format = project.format;
-  if (!next.slides.length) return;
-  next.slides.length && (project.slides = next.slides);
-  sel = new Set([project.slides[0].id]);
-  time = 0;
-  commit();
+  const used = new Set(project.slides.flatMap((s, i) => (i === 0 && s.type === 'title' ? [] : s.photos.map((p) => p.id))));
+  const current = {};
+  for (const a of data.assets) {
+    current[monthOf(a)] ??= [];
+    if (used.has(a.id)) current[monthOf(a)].push(a.id);
+  }
+  localStorage.setItem(pickKey(), JSON.stringify(current));
+  openPicker();
 }
 const pool = (all) => (all ? data.assets.filter((a) => project.filters.partners || !a.p) : applyFilters(data.assets, project.filters));
 function shuffle(slide) {
@@ -718,6 +841,7 @@ function endExport(message) {
   audioCtx?.resume();
   for (const node of locked()) node.inert = false;
   $('export').textContent = 'Exporter';
+  app?.keepScreen(false);
   refresh();
   $('status').textContent = message;
 }
@@ -733,6 +857,7 @@ async function exportVideo() {
   const output = music?.buffer ? audio().createMediaStreamDestination() : null;
   const mine = ++job;
   recording = true;
+  app?.keepScreen(true);
   openTab(null);
   clearResult();
   $('export').textContent = 'Annuler';
@@ -755,6 +880,10 @@ async function exportVideo() {
       const name = `wrapped-${project.year}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
       const completed = time >= total() - 0.01;
       endExport(completed ? 'Vidéo prête (dossier Téléchargements ou Fichiers).' : 'Enregistrement interrompu : vidéo incomplète, relancez l’export.');
+      if (app) {
+        saveOnDevice(blob, name);
+        return;
+      }
       URL.revokeObjectURL($('result').href);
       Object.assign($('result'), { href: URL.createObjectURL(blob), download: name, hidden: false });
       $('result').click(); // si le navigateur bloque, le bouton reste affiché
@@ -769,7 +898,28 @@ async function exportVideo() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) recording ? hold(true) : stop(); });
 
+// L'APK ne sait pas télécharger un blob : il lui est transmis par morceaux, un fichier à la fois.
+let saveQueue = Promise.resolve();
+const saveOnDevice = (blob, name) => (saveQueue = saveQueue.then(() => writeOnDevice(blob, name)));
+async function writeOnDevice(blob, name) {
+  $('status').textContent = 'Enregistrement sur le téléphone…';
+  const step = 3 * 256 * 1024;
+  let ok = app.begin(name, blob.type.split(';')[0]);
+  for (let i = 0; ok && i < blob.size; i += step) {
+    const url = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(blob.slice(i, i + step));
+    });
+    ok = app.chunk(url.slice(url.indexOf(',') + 1));
+  }
+  ok = app.end(ok);
+  const video = blob.type.startsWith('video');
+  $('status').textContent = ok ? (video ? 'Vidéo enregistrée dans la galerie.' : 'Projet enregistré dans Téléchargements.') : 'Enregistrement impossible (stockage plein ?).';
+  $('share').hidden = !(ok && video);
+}
 function download(blob, name) {
+  if (app) return saveOnDevice(blob, name);
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
@@ -791,14 +941,19 @@ for (const box of document.querySelectorAll('[data-group]')) {
   for (const b of box.children) b.onclick = () => { choice[key] = b.dataset.value; localStorage.setItem('wrapped-choice', JSON.stringify(choice)); paint(); };
   paint();
 }
-$('create').onclick = () => {
-  const saved = localStorage.getItem(projectKey(data.year));
-  showEditor(saved ? JSON.parse(saved) : build());
-  if (!saved && total() < Number(choice.seconds) - 1) $('status').textContent = `Peu de médias : film de ${clockText(total())} pour ne rien répéter.`;
-};
-$('restart').onclick = () => {
-  if (confirm('Remplacer votre montage par un nouveau ?')) showEditor(build(), localStorage.getItem(projectKey(data.year)));
-};
+$('create').onclick = openPicker;
+$('resume').onclick = () => showEditor(JSON.parse(localStorage.getItem(projectKey(data.year))));
+$('pickBack').onclick = backToStart;
+$('now').onclick = createVideo;
+$('prev').onclick = () => { const keys = [...byMonth.keys()]; showMonth(keys[keys.indexOf(month) - 1]); };
+$('next').onclick = () => { const keys = [...byMonth.keys()]; const next = keys[keys.indexOf(month) + 1]; next ? showMonth(next) : createVideo(); };
+$('propose').onclick = () => setPicks(proposal(month));
+$('all').onclick = () => setPicks([...picksOf(month), ...monthList.map((a) => a.id)].filter((id, i, ids) => ids.indexOf(id) === i));
+$('none').onclick = () => setPicks([]);
+for (const [id, key] of [['onlyFav', 'fav'], ['onlyVideo', 'video']]) $(id).onclick = () => { only[key] = !only[key]; $(id).classList.toggle('on', only[key]); fillDays(); };
+$('days').onscroll = (e) => { const d = e.target; if (d.scrollTop + d.clientHeight > d.scrollHeight - 600 && shown < monthList.length) moreDays(); };
+$('previewClose').onclick = () => $('preview').close();
+$('preview').addEventListener('close', () => $('previewBox').replaceChildren());
 $('back').onclick = backToStart;
 $('play').onclick = toggle;
 $('scrub').oninput = (e) => {
@@ -862,6 +1017,20 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- démarrage ----------
 document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light');
+if (app) {
+  $('server').hidden = false;
+  $('server').onclick = () => app.changeServer();
+  $('share').onclick = () => app.share();
+}
+// Bouton retour Android : recule d'une étape ; false = quitter l'application.
+window.appBack = () => {
+  const dialog = document.querySelector('dialog[open]');
+  if (dialog) dialog.close();
+  else if (recording) exportVideo();
+  else if (!$('editor').hidden || !$('pick').hidden) backToStart();
+  else return false;
+  return true;
+};
 const today = new Date();
 const lastFull = today.getMonth() < 2 ? today.getFullYear() - 1 : today.getFullYear();
 $('years').replaceChildren(...Array.from({ length: 30 }, (_, i) => {
