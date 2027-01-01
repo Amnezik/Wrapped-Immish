@@ -1,81 +1,134 @@
-// Montage automatique et rendu canvas. L'aperçu et l'export utilisent le même draw().
-const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
-export const COLORS = ['#4250af', '#fa2921', '#ed79b5', '#ffb400', '#1e83f7', '#18c249', '#0a0a0a'];
-export const monthName = (i) => MONTHS[i];
-const fmt = (n) => Math.round(n).toLocaleString('fr-FR');
+// Filtres, montage automatique et rendu canvas. L'aperçu et l'export partagent drawFrame().
+export const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
+export const COLORS = ['#0a0a0a', '#ffffff', '#4250af', '#fa2921', '#ed79b5', '#ffb400', '#1e83f7', '#18c249'];
+const XFADE = 0.35;
 
-export const newSlide = (type, over = {}) => ({
-  id: Math.random().toString(36).slice(2), type, dur: 3, lock: false, color: '#0a0a0a', trans: 'fade',
-  kicker: '', title: '', sub: '', items: [], photos: [], ...over,
+export const newSlide = (type = 'photos', over = {}) => ({
+  id: Math.random().toString(36).slice(2), type, dur: 2, lock: false, color: '#0a0a0a', trans: 'fade', fit: 'auto',
+  kicker: '', title: '', sub: '', photos: [], ...over,
 });
-export const photoRef = (a) => ({ id: a.id, v: a.v, fx: 0.5, fy: 0.5, z: 1 });
+export const photoRef = (a) => ({
+  id: a.id, v: a.v, fx: 0.5, fy: 0.5, z: 1,
+  start: a.v ? Math.max(0, Math.min(a.dur * 0.35, a.dur - 3)) : 0,
+});
 
-const top = (values, n = 5) => {
-  const count = new Map();
-  for (const v of values) if (v) count.set(v, (count.get(v) || 0) + 1);
-  return [...count].sort((a, b) => b[1] - a[1]).slice(0, n);
-};
-// n éléments répartis sur toute la liste, favoris d'abord
-const pick = (list, n) => {
-  const favs = list.filter((a) => a.fav);
-  const pool = favs.length >= n ? favs : list;
-  return Array.from({ length: Math.min(n, pool.length) }, (_, i) => photoRef(pool[Math.floor((i * pool.length) / Math.min(n, pool.length))]));
-};
+// « ou » à l'intérieur d'une catégorie, « et » entre catégories ; rien de coché = tout.
+export const applyFilters = (assets, f) => assets.filter((a) =>
+  (!f.people.length || f.people.some((id) => a.people.includes(id)))
+  && (!f.places.length || f.places.includes(a.city) || f.places.includes(a.country))
+  && (!f.cameras.length || f.cameras.includes(a.camera)));
 
-export function autoSlides(data) {
-  const { assets, year } = data;
-  const photos = assets.filter((a) => !a.v);
-  const out = [newSlide('title', { kicker: data.user, title: `Votre ${year}`, sub: 'en images', photos: pick(photos, 1) })];
-  if (!assets.length) return out;
-  const gb = assets.reduce((s, a) => s + a.size, 0) / 1e9;
-  out.push(newSlide('stat', { color: '#4250af', kicker: 'Cette année, vous avez capturé', title: fmt(assets.length), sub: `souvenirs · ${fmt(photos.length)} photos, ${fmt(assets.length - photos.length)} vidéos · ${gb.toFixed(1)} Go` }));
-  out.push(newSlide('photos', { title: 'Premiers instants', photos: pick(photos.slice(0, 40), 4), dur: 4 }));
-
-  const months = MONTHS.map((_, i) => assets.filter((a) => Number(a.t.slice(5, 7)) === i + 1).length);
-  const best = months.indexOf(Math.max(...months));
-  out.push(newSlide('chart', { title: 'Mois après mois', sub: `Record : ${MONTHS[best]}`, items: months.map((v, i) => ({ label: MONTHS[i].slice(0, 1).toUpperCase(), value: v })), dur: 4 }));
-
-  const [day, dayCount] = top(assets.map((a) => a.t.slice(0, 10)), 1)[0];
-  const dayLabel = new Date(`${day}T12:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
-  out.push(newSlide('stat', { color: '#fa2921', kicker: 'Votre journée la plus mitraillée', title: dayLabel, sub: `${fmt(dayCount)} souvenirs` }));
-  out.push(newSlide('photos', { title: dayLabel, photos: pick(assets.filter((a) => a.t.startsWith(day)), 6), dur: 4 }));
-
-  let streak = 0, run = 0, prev = 0;
-  for (const d of [...new Set(assets.map((a) => a.t.slice(0, 10)))]) {
-    const n = Date.parse(d) / 864e5;
-    run = n === prev + 1 ? run + 1 : 1;
-    streak = Math.max(streak, run);
-    prev = n;
+// Parmi des photos prises à quelques secondes d'écart, une seule est gardée.
+function dedupe(list) {
+  const groups = [];
+  for (const a of list) {
+    const group = groups.at(-1);
+    const last = group?.at(-1);
+    if (last && !a.v && !last.v && a.camera === last.camera && Date.parse(a.t) - Date.parse(last.t) <= 3000) group.push(a);
+    else groups.push([a]);
   }
-  out.push(newSlide('stat', { color: '#18c249', kicker: 'Plus longue série', title: `${streak} j`, sub: 'd’affilée avec au moins un souvenir' }));
+  return groups.map((g) => g.find((a) => a.fav) || g[Math.floor(g.length / 2)]);
+}
 
-  const ranking = (title, color, entries) => {
-    if (entries.length) out.push(newSlide('ranking', { title, color, items: entries, dur: 4 }));
-  };
-  ranking('Vos lieux', '#1e83f7', top(assets.map((a) => a.city)).map(([label, value]) => ({ label, value })));
-  ranking('Vos pays', '#4250af', top(assets.map((a) => a.country)).map(([label, value]) => ({ label, value })));
-  ranking('Vos visages', '#ed79b5', top(assets.flatMap((a) => a.people)).map(([id, value]) => ({ label: data.people[id], value, person: id })));
-  ranking('Vos appareils', '#0a0a0a', top(assets.map((a) => a.camera), 3).map(([label, value]) => ({ label, value })));
+function score(list, filters) {
+  const moments = [];
+  for (const a of list) {
+    const moment = moments.at(-1);
+    const last = moment?.at(-1);
+    if (last && Date.parse(a.t) - Date.parse(last.t) <= 7200e3 && a.city === last.city) moment.push(a);
+    else moments.push([a]);
+  }
+  return moments.flatMap((items, moment) => items.map((a) => ({
+    a, moment,
+    score: 3 * a.fav + 2 * a.people.some((id) => filters.people.includes(id)) + (a.people.length > 0) + a.v + Math.log2(items.length),
+  })));
+}
 
-  const videos = assets.filter((a) => a.v && a.dur > 2);
-  for (const v of pick(videos, 2)) out.push(newSlide('photos', { title: 'En mouvement', photos: [v], dur: 5 }));
-  const favs = assets.filter((a) => a.fav);
-  if (favs.length) out.push(newSlide('photos', { title: 'Vos coups de cœur', photos: pick(favs, 9), dur: 5 }));
-  out.push(newSlide('title', { title: `Merci ${year}`, sub: `Rendez-vous en ${year + 1}`, photos: pick(photos.slice(-40), 1), trans: 'zoom' }));
+// n plans : part de chaque mois en racine de son nombre de moments, puis un par jour et par moment d'abord.
+export function selectShots(list, filters, n) {
+  const scored = score(dedupe(list), filters);
+  const months = new Map();
+  for (const s of scored) {
+    const key = s.a.t.slice(0, 7);
+    if (!months.has(key)) months.set(key, []);
+    months.get(key).push(s);
+  }
+  const groups = [...months.values()].map((items) => ({
+    items: items.sort((x, y) => y.score - x.score),
+    weight: Math.sqrt(new Set(items.map((s) => s.moment)).size),
+    quota: 0,
+  }));
+  let left = Math.min(n, scored.length);
+  for (const g of [...groups].sort((x, y) => y.items[0].score - x.items[0].score)) if (left) { g.quota = 1; left--; }
+  while (left) {
+    const g = groups.filter((x) => x.quota < x.items.length).sort((x, y) => y.weight / (y.quota + 1) - x.weight / (x.quota + 1))[0];
+    g.quota++;
+    left--;
+  }
+  const hasPhotos = scored.some((s) => !s.a.v);
+  let videos = hasPhotos ? Math.round(n / 4) : n;
+  const chosen = [];
+  for (const g of groups) {
+    const taken = new Set();
+    const days = new Set(), moments = new Set();
+    for (const pass of [0, 1, 2, 3]) {
+      for (const s of g.items) {
+        if (taken.size >= g.quota) break;
+        if (taken.has(s) || (pass === 0 && days.has(s.a.t.slice(0, 10))) || (pass < 2 && moments.has(s.moment)) || (pass < 3 && s.a.v && videos <= 0)) continue;
+        taken.add(s);
+        days.add(s.a.t.slice(0, 10));
+        moments.add(s.moment);
+        if (s.a.v) videos--;
+      }
+    }
+    chosen.push(...taken);
+  }
+  return chosen.sort((x, y) => x.a.t.localeCompare(y.a.t));
+}
+
+// Répartit la durée voulue sur les diapos non verrouillées.
+export function fitDuration(slides, target, max = Infinity) {
+  const free = slides.filter((s) => !s.lock);
+  let rest = target - slides.filter((s) => s.lock).reduce((t, s) => t + s.dur, 0);
+  let sum = free.reduce((t, s) => t + s.dur, 0);
+  if (!free.length || !(target > 0)) return;
+  for (const s of free) s.dur = +Math.min(max, Math.max(1, (s.dur * rest) / sum)).toFixed(2);
+}
+
+export function autoSlides(list, filters, { year, seconds, subtitle }) {
+  if (!list.length) return [];
+  const usable = list.filter((a) => !a.v || a.dur >= 2); // un extrait trop court bouclerait
+  if (usable.length) list = usable;
+  const shots = selectShots(list, filters, Math.max(1, Math.round((seconds - 7) / 2.2)));
+  const best = [...shots].sort((x, y) => y.score - x.score);
+  const cover = best.find((s) => !s.a.v) || best[0];
+  const out = [newSlide('title', { title: String(year), sub: subtitle || 'en images', photos: [photoRef(cover.a)], dur: 3, trans: 'none' })];
+  let month = '';
+  for (const { a } of shots.length > 1 ? shots : []) { // un seul média : le titre suffit
+    const first = a.t.slice(0, 7) !== month;
+    month = a.t.slice(0, 7);
+    out.push(newSlide('photos', {
+      photos: [photoRef(a)], dur: a.v ? 3 : a.fav ? 3 : 2,
+      trans: first ? 'black' : 'fade',
+      title: first ? [MONTHS[Number(month.slice(5)) - 1], a.city].filter(Boolean).join(' · ') : '',
+    }));
+  }
+  const finale = best.filter((s) => !s.a.v).slice(0, 6).sort((x, y) => x.a.t.localeCompare(y.a.t));
+  if (shots.length >= 8 && finale.length > 1) out.push(newSlide('photos', { title: String(year), photos: finale.map((s) => photoRef(s.a)), dur: 4 }));
+  fitDuration(out, seconds, 5); // peu de médias : film plus court plutôt que des plans interminables
   return out;
 }
 
 const ease = (x) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
+const size = (m) => [m?.videoWidth || m?.naturalWidth || 0, m?.videoHeight || m?.naturalHeight || 0];
+const tiny = document.createElement('canvas');
 
 function cover(ctx, media, ref, x, y, w, h, zoom, radius) {
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, radius);
+  radius ? ctx.roundRect(x, y, w, h, radius) : ctx.rect(x, y, w, h);
   ctx.clip();
-  ctx.fillStyle = '#212121';
-  ctx.fillRect(x, y, w, h);
-  const mw = media?.videoWidth || media?.naturalWidth;
-  const mh = media?.videoHeight || media?.naturalHeight;
+  const [mw, mh] = size(media);
   if (mw) {
     const s = Math.max(w / mw, h / mh) * ref.z * zoom;
     ctx.drawImage(media, x + (w - mw * s) * ref.fx, y + (h - mh * s) * ref.fy, mw * s, mh * s);
@@ -83,15 +136,36 @@ function cover(ctx, media, ref, x, y, w, h, zoom, radius) {
   ctx.restore();
 }
 
-function text(ctx, str, x, y, size, maxWidth, weight = 700) {
+// Image entière sur son propre fond flouté (réduction puis agrandissement : ctx.filter manque à Safari).
+function contain(ctx, media, ref, W, H, zoom) {
+  const [mw, mh] = size(media);
+  tiny.width = 24;
+  tiny.height = Math.max(1, Math.round((24 * H) / W));
+  cover(tiny.getContext('2d'), media, { fx: 0.5, fy: 0.5, z: 1 }, 0, 0, tiny.width, tiny.height, 1, 0);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(tiny, 0, 0, W, H);
+  ctx.fillStyle = '#0006';
+  ctx.fillRect(0, 0, W, H);
+  const s = Math.min(W / mw, H / mh) * ref.z * zoom;
+  ctx.drawImage(media, (W - mw * s) * ref.fx, (H - mh * s) * ref.fy, mw * s, mh * s);
+}
+
+// Image entière (avec fond) plutôt que recadrée ?
+export function isContained(slide, media, W, H) {
+  const [mw, mh] = size(media);
+  const ratio = mw ? (mw / mh) / (W / H) : 1;
+  return !!mw && (slide.fit === 'contain' || (slide.fit === 'auto' && (ratio > 1.6 || ratio < 0.62)));
+}
+
+function text(ctx, str, x, y, px, maxWidth, weight = 700) {
   if (!str) return;
-  ctx.font = `${weight} ${size}px GoogleSans, sans-serif`;
+  ctx.font = `${weight} ${px}px GoogleSans, sans-serif`;
   const w = ctx.measureText(str).width;
-  if (w > maxWidth) ctx.font = `${weight} ${(size * maxWidth) / w}px GoogleSans, sans-serif`;
+  if (w > maxWidth) ctx.font = `${weight} ${(px * maxWidth) / w}px GoogleSans, sans-serif`;
   ctx.fillText(str, x, y);
 }
 
-// Rectangles de la mosaïque, partagés par le rendu et le recadrage à la souris.
+// Rectangles de la mosaïque, partagés par le rendu et le recadrage au doigt.
 export function cells(slide, W, H) {
   const u = Math.min(W, H) / 100;
   const n = slide.photos.length;
@@ -109,99 +183,71 @@ export function cells(slide, W, H) {
   });
 }
 
-// t : secondes écoulées dans la diapo. media(ref) renvoie l'image ou la vidéo chargée.
-export function drawSlide(ctx, slide, t, media, person) {
+function drawSlide(ctx, slide, t, index, media, alpha) {
   const { width: W, height: H } = ctx.canvas;
   const u = Math.min(W, H) / 100;
-  const p = t / slide.dur;
-  t *= Math.max(1, 2.5 / slide.dur); // diapo courte : les animations accélèrent pour finir
-  const inT = ease(t / 0.5);
+  const p = Math.min(1, t / slide.dur);
+  const zoom = 1 + 0.07 * (index % 2 ? 1 - p : p); // travelling avant puis arrière
+  const refs = slide.photos;
+  const mosaic = slide.type === 'photos' && refs.length > 1;
   ctx.save();
+  ctx.globalAlpha = alpha;
   ctx.fillStyle = slide.color;
   ctx.fillRect(0, 0, W, H);
-  if (slide.trans === 'fade') ctx.globalAlpha = ease(t / 0.4);
-  if (slide.trans === 'slide') ctx.translate(W * (1 - ease(t / 0.4)), 0);
-  if (slide.trans === 'zoom') {
-    const s = 1.15 - 0.15 * ease(t / 0.6);
-    ctx.translate(W / 2, H / 2);
-    ctx.scale(s, s);
-    ctx.translate(-W / 2, -H / 2);
-  }
-  const zoom = 1 + 0.08 * p;
-  const refs = slide.photos;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  if (slide.type === 'photos' && refs.length) {
+  if (mosaic) {
     cells(slide, W, H).forEach(({ ref, x, y, w, h }, i) => {
-      const alpha = ctx.globalAlpha;
-      ctx.globalAlpha = alpha * ease((t - i * 0.12) / 0.4);
+      ctx.globalAlpha = alpha * ease((t * Math.max(1, 2 / slide.dur) - i * 0.12) / 0.4);
       cover(ctx, media(ref), ref, x, y, w, h, zoom, 3 * u);
-      ctx.globalAlpha = alpha;
     });
+    ctx.globalAlpha = alpha;
   } else if (refs.length) {
-    cover(ctx, media(refs[0]), refs[0], 0, 0, W, H, zoom, 0);
-    ctx.fillStyle = slide.type === 'title' ? '#0007' : '#000a';
-    ctx.fillRect(0, 0, W, H);
+    const m = media(refs[0]);
+    if (isContained(slide, m, W, H)) contain(ctx, m, refs[0], W, H, zoom);
+    else cover(ctx, m, refs[0], 0, 0, W, H, zoom, 0);
   }
 
-  ctx.fillStyle = '#fff';
-  const lift = (1 - inT) * 6 * u;
+  const lift = (1 - ease(t / 0.5)) * 4 * u;
   const max = W - 10 * u;
-  if (slide.type === 'title' || slide.type === 'stat') {
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = !refs.length && slide.color === '#ffffff' ? '#111' : '#fff';
+  if (slide.type === 'title') {
+    if (refs.length) { ctx.fillStyle = '#0006'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#fff'; }
+    ctx.textAlign = 'center';
     text(ctx, slide.kicker, W / 2, H / 2 - 17 * u + lift, 5 * u, max, 500);
-    text(ctx, slide.title, W / 2, H / 2 + lift, slide.type === 'stat' ? 22 * u : 14 * u, max, 800);
-    text(ctx, slide.sub, W / 2, H / 2 + 17 * u + lift, 4.5 * u, max, 500);
-  } else {
+    text(ctx, slide.title, W / 2, H / 2 + lift, 20 * u, max, 800);
+    text(ctx, slide.sub, W / 2, H / 2 + 16 * u + lift, 5 * u, max, 500);
+  } else if (slide.title && mosaic) {
+    if (slide.color === '#ffffff') ctx.fillStyle = '#111';
+    ctx.textAlign = 'center';
     text(ctx, slide.title, W / 2, 9 * u + lift, 7 * u, max, 800);
-  }
-
-  if (slide.type === 'ranking') {
-    const n = slide.items.length;
-    const rowH = Math.min(15 * u, (H - 26 * u) / Math.max(n, 1));
-    const width = Math.min(max, 110 * u);
-    const x = (W - width) / 2;
-    const peak = Math.max(1, ...slide.items.map((i) => i.value));
-    const y0 = (H - rowH * n) / 2 + 4 * u;
-    slide.items.forEach((item, i) => {
-      const grow = ease((t - 0.2 - i * 0.15) / 0.7);
-      const y = y0 + i * rowH;
-      ctx.fillStyle = '#fff3';
-      ctx.beginPath();
-      ctx.roundRect(x, y, Math.max(rowH * 0.8, width * (item.value / peak) * grow), rowH * 0.8, rowH * 0.4);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      let left = x + rowH * 0.4;
-      if (item.person) {
-        const s = rowH * 0.7;
-        cover(ctx, person(item.person), { fx: 0.5, fy: 0.5, z: 1 }, x + rowH * 0.05, y + rowH * 0.05, s, s, 1, s / 2);
-        left = x + rowH * 0.95;
-      }
-      ctx.fillStyle = '#fff';
-      ctx.textAlign = 'left';
-      text(ctx, item.label, left, y + rowH * 0.42, rowH * 0.32, width * 0.65, 700);
-      ctx.textAlign = 'right';
-      text(ctx, fmt(item.value), x + width - rowH * 0.3, y + rowH * 0.42, rowH * 0.3, width * 0.25, 500);
-    });
-  }
-
-  if (slide.type === 'chart') {
-    const n = slide.items.length || 1;
-    const peak = Math.max(1, ...slide.items.map((i) => i.value));
-    const width = W - 12 * u;
-    const base = H - 18 * u;
-    const tall = base - 26 * u;
-    slide.items.forEach((item, i) => {
-      const bw = width / n;
-      const h = Math.max(u, tall * (item.value / peak) * ease((t - 0.1 - i * 0.05) / 0.8));
-      ctx.fillStyle = item.value === peak ? '#ffb400' : '#accbfa';
-      ctx.beginPath();
-      ctx.roundRect(6 * u + i * bw + bw * 0.12, base - h, bw * 0.76, h, bw * 0.2);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      text(ctx, item.label, 6 * u + (i + 0.5) * bw, base + 4 * u, 3.5 * u, bw, 600);
-    });
-    text(ctx, slide.sub, W / 2, H - 7 * u, 4.5 * u, max, 500);
+  } else if (slide.title) {
+    const shade = ctx.createLinearGradient(0, H - 34 * u, 0, H);
+    shade.addColorStop(0, '#0000');
+    shade.addColorStop(1, '#000b');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, H - 34 * u, W, 34 * u);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'left';
+    text(ctx, slide.title, 6 * u, H - (slide.sub ? 14 : 10) * u + lift, 7 * u, max, 800);
+    text(ctx, slide.sub, 6 * u, H - 7 * u + lift, 4 * u, max, 500);
   }
   ctx.restore();
+}
+
+// Image du film : diapo `index` à `local` secondes, avec le plan précédent dessous pendant la transition.
+export function drawFrame(ctx, slides, index, local, media) {
+  const slide = slides[index];
+  const previous = slides[index - 1];
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const x = local / XFADE;
+  if (slide.trans === 'none' || x >= 1) drawSlide(ctx, slide, local, index, media, 1);
+  else if (slide.trans === 'black') {
+    if (previous && x < 0.5) drawSlide(ctx, previous, previous.dur, index - 1, media, 1 - 2 * x);
+    else drawSlide(ctx, slide, local, index, media, Math.min(1, previous ? 2 * x - 1 : x));
+  } else {
+    if (previous) drawSlide(ctx, previous, previous.dur, index - 1, media, 1);
+    drawSlide(ctx, slide, local, index, media, x);
+  }
 }

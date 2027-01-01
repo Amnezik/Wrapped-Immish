@@ -1,6 +1,6 @@
 # Immich Wrapped
 
-Génère la rétrospective d'une année à partir de votre Immich, la laisse éditer librement et l'exporte en vidéo.
+Fait une vidéo retraçant une année à partir de votre Immich, la laisse retoucher librement et l'exporte. Pensé pour le téléphone.
 
 ## Lancer
 
@@ -21,18 +21,26 @@ Ouvrez http://127.0.0.1:8080. Python 3.9 ou plus, aucune dépendance.
 
 L'application n'a **pas d'authentification** : quiconque l'atteint voit vos photos. Ne l'exposez pas sans un proxy qui authentifie.
 
-## Éditer
+## Créer
 
-- Montage automatique, puis tout est modifiable : textes, chiffres, classements, médias, couleurs, transitions, ordre.
-- Durée totale (15/30/60/90 s ou libre), répartie sur les diapos non verrouillées ; durée par diapo en étirant son bord.
-- Multi-sélection, duplication, annulation, recadrage et zoom à la souris.
-- Sauvegarde automatique dans le navigateur ; export et import du projet en JSON.
+1. Choisissez l'année, puis (facultatif) des personnes, des lieux, des appareils photo : l'un **ou** l'autre dans une catégorie, les deux à la fois entre catégories.
+2. Choisissez format, durée et musique, puis « Créer ma vidéo ».
+
+Le montage écarte les rafales, répartit les plans sur les mois, privilégie les favoris et affiche le mois et la ville.
+
+## Retoucher
+
+Médias, textes, cartes titre, ordre, durées (préréglage ou libre), transitions, cadrage (glisser, pincer), sélection multiple, annulation. Un montage est sauvegardé dans le navigateur par année et jeu de filtres ; export et import en JSON.
 
 ## Export vidéo
 
-- Enregistré par le navigateur, en temps réel : 60 s de vidéo prennent 60 s. L'onglet doit rester visible.
-- MP4 si le navigateur le permet, sinon WebM.
+- Enregistré par le navigateur, en temps réel : 1 min de vidéo prend au moins 1 min. Écran allumé, page au premier plan.
+- MP4 si le navigateur le permet, sinon WebM. 720p par défaut sur téléphone.
 - Les extraits vidéo sont muets. La musique choisie n'est pas enregistrée dans le projet.
+
+## Mettre à jour
+
+Redémarrez le conteneur `immich-wrapped`, puis rechargez la page.
 
 ## Crédits
 

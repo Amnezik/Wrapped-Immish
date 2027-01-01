@@ -10,7 +10,6 @@ import shutil
 import sys
 import urllib.error
 import urllib.request
-from collections import Counter
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -70,7 +69,6 @@ def wrapped(year):
                 "v": a["type"] == "VIDEO",
                 "fav": a["isFavorite"],
                 "dur": seconds(a.get("duration")) if a["type"] == "VIDEO" else 0,
-                "size": exif.get("fileSizeInByte") or 0,
                 "city": exif.get("city") or "",
                 "country": exif.get("country") or "",
                 "camera": (exif.get("model") or "").strip(),
@@ -79,7 +77,7 @@ def wrapped(year):
         page = res.get("nextPage")
     assets.sort(key=lambda a: a["t"])
     return {"year": year, "user": me.get("name", ""), "assets": assets,
-            "people": people, "counts": Counter("video" if a["v"] else "photo" for a in assets)}
+            "people": people}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -130,7 +128,11 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_header(h, r.headers[h])
             self.send_header("Cache-Control", "private, max-age=86400")
             self.end_headers()
-            shutil.copyfileobj(r, self.wfile)
+            try:
+                shutil.copyfileobj(r, self.wfile)
+            except OSError:
+                # En-têtes déjà partis : on coupe, sans écrire d'erreur au milieu du média.
+                self.close_connection = True
 
 
 if __name__ == "__main__":
