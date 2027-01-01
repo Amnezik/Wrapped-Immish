@@ -24,6 +24,8 @@ L'application n'a **pas d'authentification** : quiconque l'atteint voit vos phot
 ## Créer
 
 1. Choisissez l'année, puis (facultatif) des personnes, des lieux, des appareils photo : l'un **ou** l'autre dans une catégorie, les deux à la fois entre catégories. Appui long (ou clic droit) : exclure une personne, un lieu ou un appareil.
+
+La case « Inclure les photos des partenaires » (décochée par défaut) ajoute celles des partenaires affichés dans votre chronologie Immich. Les personnes de même nom sont regroupées.
 2. Choisissez format, durée et musique, puis « Créer ma vidéo ».
 
 Le montage écarte les rafales, répartit les plans sur les mois, privilégie les favoris et affiche le mois et la ville.

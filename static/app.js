@@ -13,7 +13,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const clockText = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 let data = null;
-const emptyFilters = () => ({ people: [], places: [], cameras: [], noPeople: [], noPlaces: [], noCameras: [] });
+const emptyFilters = () => ({ people: [], places: [], cameras: [], noPeople: [], noPlaces: [], noCameras: [], partners: false });
 const filters = emptyFilters();
 const choice = { format: '1080x1920', seconds: '60', ...JSON.parse(localStorage.getItem('wrapped-choice') || '{}') };
 let project = null;
@@ -100,8 +100,8 @@ function render() {
 // ---------- écran de départ ----------
 // Sans exclusion, la clé reste celle d'avant : les montages déjà sauvegardés sont retrouvés.
 const projectKey = (year) => {
-  const lists = Object.values(filters).map((v) => [...v].sort());
-  return `wrapped2-${year}-${JSON.stringify(lists.slice(3).some((v) => v.length) ? lists : lists.slice(0, 3))}`;
+  const lists = Object.values(filters).filter(Array.isArray).map((v) => [...v].sort());
+  return `wrapped2-${year}-${JSON.stringify(lists.slice(3).some((v) => v.length) ? lists : lists.slice(0, 3))}${filters.partners ? '+partenaires' : ''}`;
 };
 const excludedKey = (key) => `no${key[0].toUpperCase()}${key.slice(1)}`;
 
@@ -145,7 +145,7 @@ function facet(title, key, entries, faces) {
   if (!entries.length) return [];
   const box = el('div', { className: `chips facet${faces ? ' faces' : ''}` }, ...entries.map(([value, label, count]) => {
     const button = faces
-      ? el('button', { title: `${label} · ${count}` }, el('img', { src: `/media/person/${value}`, alt: '', loading: 'lazy' }), el('span', { textContent: label }))
+      ? el('button', { title: `${label} · ${count}` }, el('img', { src: `/media/person/${value}`, alt: '', loading: 'lazy', onerror: (e) => { e.target.style.visibility = 'hidden'; } }), el('span', { textContent: label }))
       : el('button', {}, label, el('small', { textContent: count }));
     return chip(button, key, value);
   }));
@@ -157,10 +157,16 @@ function counted(values) {
   return [...count].sort((a, b) => b[1] - a[1]);
 }
 function facets() {
-  const people = counted(data.assets.flatMap((a) => a.people)).map(([id, n]) => [id, data.people[id], n]);
+  const assets = filters.partners ? data.assets : data.assets.filter((a) => !a.p);
+  const shared = data.assets.filter((a) => a.p).length;
+  $('partners').checked = filters.partners;
+  $('partnersHint').textContent = shared
+    ? `${shared} médias de partenaires en ${data.year}.`
+    : `Aucun média de partenaire en ${data.year} (dans Immich, le partenaire doit être affiché dans votre chronologie).`;
+  const people = counted(assets.flatMap((a) => a.people)).map(([id, n]) => [id, data.people[id], n]);
   // villes et pays ensemble ; une ville homonyme d'un pays n'apparaît qu'une fois
-  const places = [...new Map([...counted(data.assets.map((a) => a.city)), ...counted(data.assets.map((a) => a.country))].map(([v, n]) => [v, [v, v, n]])).values()].sort((a, b) => b[2] - a[2]);
-  const cameras = counted(data.assets.map((a) => a.camera)).map(([v, n]) => [v, v, n]);
+  const places = [...new Map([...counted(assets.map((a) => a.city)), ...counted(assets.map((a) => a.country))].map(([v, n]) => [v, [v, v, n]])).values()].sort((a, b) => b[2] - a[2]);
+  const cameras = counted(assets.map((a) => a.camera)).map(([v, n]) => [v, v, n]);
   for (const [key, entries] of Object.entries({ people, places, cameras })) {
     for (const list of [key, excludedKey(key)]) filters[list] = filters[list].filter((v) => entries.some((e) => e[0] === v));
   }
@@ -169,7 +175,7 @@ function facets() {
 function summary() {
   const list = data ? filtered() : [];
   const videos = list.filter((a) => a.v).length;
-  $('count').textContent = !data ? '' : list.length ? `${list.length - videos} photos · ${videos} vidéos` : data.assets.length ? 'Aucun média : retirez un filtre.' : `Aucun média en ${data.year}.`;
+  $('count').textContent = !data ? '' : list.length ? `${list.length - videos} photos · ${videos} vidéos` : data.assets.some((a) => filters.partners || !a.p) ? 'Aucun média : retirez un filtre.' : `Aucun média en ${data.year}.`;
   const saved = data && localStorage.getItem(projectKey(data.year));
   $('create').disabled = !list.length && !saved;
   $('create').textContent = saved ? 'Reprendre mon montage' : 'Créer ma vidéo';
@@ -492,7 +498,7 @@ function remontage() {
   time = 0;
   commit();
 }
-const pool = (all) => (all ? data.assets : applyFilters(data.assets, project.filters));
+const pool = (all) => (all ? data.assets.filter((a) => project.filters.partners || !a.p) : applyFilters(data.assets, project.filters));
 function shuffle(slide) {
   const list = pool(false).filter((a) => !a.v);
   const n = slide.photos.length || 1;
@@ -751,6 +757,11 @@ function theme() {
 }
 
 // ---------- commandes ----------
+$('partners').onchange = (e) => {
+  filters.partners = e.target.checked;
+  if (data) facets();
+  summary();
+};
 for (const box of document.querySelectorAll('[data-group]')) {
   const key = box.dataset.group;
   const paint = () => { for (const b of box.children) b.classList.toggle('on', b.dataset.value === choice[key]); };

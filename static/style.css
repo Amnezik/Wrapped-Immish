@@ -37,6 +37,8 @@ header { display: flex; gap: 6px; align-items: center; padding: 8px 10px; border
 #start footer p { margin: 0; text-align: center; }
 #start footer .chips { width: 100%; max-width: 760px; }
 .big { flex: 1; min-height: 52px; }
+.check { margin-top: 12px; }
+#partnersHint { margin: 0; }
 .facet { max-height: 156px; overflow-y: auto; }
 .facet button { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .facet img { pointer-events: none; }
@@ -87,7 +89,7 @@ canvas { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height
 .media figure { margin: 0; position: relative; aspect-ratio: 1; }
 .media img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
 .media button { position: absolute; top: 2px; right: 2px; width: 44px; padding: 0; }
-dialog label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+dialog label, .check { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 
 dialog { width: min(1000px, 100vw); height: 100dvh; max-width: 100vw; max-height: 100dvh; padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); border: 0; background: var(--bg); color: var(--fg); }
 dialog[open] { display: flex; flex-direction: column; gap: 10px; }

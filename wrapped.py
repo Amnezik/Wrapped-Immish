@@ -57,14 +57,18 @@ def wrapped(year):
         }) as r:
             res = json.load(r)["assets"]
         for a in res["items"]:
-            # La recherche inclut les photos des partenaires : on ne garde que les siennes.
-            if a["ownerId"] != me["id"] or not a["localDateTime"].startswith(str(year)):
+            if not a["localDateTime"].startswith(str(year)):
                 continue
             exif = a.get("exifInfo") or {}
             named = [p for p in a.get("people") or [] if p.get("name") and not p.get("isHidden")]
-            people.update({p["id"]: p["name"] for p in named})
+            # La recherche inclut les partenaires affichés dans la chronologie (case côté client).
+            partner = a["ownerId"] != me["id"]
+            for p in named:
+                if p["id"] not in people or not partner:
+                    people[p["id"]] = (p["name"], partner)
             assets.append({
                 "id": a["id"],
+                "p": partner,
                 "t": a["localDateTime"][:19],
                 "v": a["type"] == "VIDEO",
                 "fav": a["isFavorite"],
@@ -75,9 +79,16 @@ def wrapped(year):
                 "people": [p["id"] for p in named],
             })
         page = res.get("nextPage")
+    # Deux comptes peuvent avoir chacun leur fiche pour la même personne : regroupées par nom,
+    # en gardant de préférence la sienne.
+    ids = {}
+    for pid, (name, partner) in sorted(people.items(), key=lambda item: item[1][1]):
+        ids.setdefault(name.strip().casefold(), pid)
+    for a in assets:
+        a["people"] = list(dict.fromkeys(ids[people[pid][0].strip().casefold()] for pid in a["people"]))
     assets.sort(key=lambda a: a["t"])
     return {"year": year, "user": me.get("name", ""), "assets": assets,
-            "people": people}
+            "people": {pid: people[pid][0] for pid in ids.values()}}
 
 
 class Handler(SimpleHTTPRequestHandler):
