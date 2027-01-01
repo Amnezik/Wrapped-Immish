@@ -1,5 +1,5 @@
 # Synology / Xpenology : Container Manager > Projet > Créer, puis coller ce fichier.
-# Mettre à jour : redémarrer le conteneur (il retélécharge le code à chaque démarrage).
+# Mettre à jour : bouton dans l'application, ou redémarrer le conteneur.
 services:
   immich-wrapped:
     image: python:3-alpine
@@ -9,16 +9,34 @@ services:
       IMMICH_URL: "http://192.168.1.10:2283"   # adresse de votre Immich
       IMMICH_API_KEY: "A_REMPLIR"
       HOST: "0.0.0.0"
+      REF: "main"                              # ou l'identifiant d'une version, pour y rester
     ports: ["8080:8080"]                       # aucune authentification : LAN uniquement
     volumes: ["app:/app"]
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        if wget -q -O /tmp/src.tgz "https://github.com/Amnezik/Wrapped-Immish/archive/refs/heads/main.tar.gz"
-        then tar tzf /tmp/src.tgz >/dev/null && rm -rf /app/* && tar xzf /tmp/src.tgz -C /app --strip-components=1 && echo "Code à jour"
+        cd /app || exit 1
+        [ -d current ] || mv old current 2>/dev/null
+        rm -rf new && mkdir new
+        if wget -q -T 20 -O /tmp/src.tgz "https://github.com/Amnezik/Wrapped-Immish/archive/$$REF.tar.gz" &&
+           tar xzf /tmp/src.tgz -C new --strip-components=1
+        then
+          if cmp -s new/VERSION current/VERSION
+          then echo "Déjà à jour"
+          else
+            find new -type f -exec touch {} +
+            su nobody -s /bin/sh -c "HOST=127.0.0.1 PORT=18080 exec python /app/new/wrapped.py" &
+            i=0
+            until wget -q -T 5 -O /dev/null http://127.0.0.1:18080/ 2>/dev/null || [ $$i -ge 30 ]; do i=$$((i+1)); sleep 1; done
+            if [ $$i -lt 30 ] || [ ! -d current ]
+            then rm -rf old; mv current old 2>/dev/null; mv new current; echo "Nouvelle version installée"
+            else echo "La nouvelle version ne démarre pas : précédente conservée"
+            fi
+            kill $$! 2>/dev/null
+          fi
         else echo "Téléchargement impossible : version précédente conservée"
         fi
-        exec su nobody -s /bin/sh -c "python -u /app/wrapped.py"
+        exec su nobody -s /bin/sh -c "exec python -u /app/current/wrapped.py"
 
 volumes:
   app:

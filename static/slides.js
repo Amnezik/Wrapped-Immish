@@ -184,14 +184,21 @@ export function mergeSlides(old, list, visible, byId) {
     if (at < 0 && out[0]?.type === 'title') at = 0;
     out.splice(at + 1, 0, newSlide('photos', { photos: [photoRef(a)], dur: +clipDuration(a).toFixed(2), auto: true }));
   }
+  return recaption(out, byId);
+}
+// Légendes automatiques : mois et ville sur la première photo de chaque mois.
+export function recaption(slides, byId) {
   const months = new Set();
-  return out.map((s) => {
-    const a = dated(s);
+  return slides.map((s) => {
+    const a = s.type === 'photos' && byId.get(s.photos[0]?.id);
     if (!a) return s;
     const first = !months.has(a.t.slice(0, 7));
     months.add(a.t.slice(0, 7));
     const title = first ? monthCaption(a) : '';
-    return s.auto && s.title !== title ? { ...s, title, trans: first ? 'black' : 'fade' } : s;
+    if (!s.auto || s.title === title) return s;
+    // une transition choisie à la main est gardée
+    const trans = s.trans === (s.title ? 'black' : 'fade') ? (first ? 'black' : 'fade') : s.trans;
+    return { ...s, title, trans };
   });
 }
 export const usedIn = (slides) => new Set(slides.filter((s) => s.type === 'photos').flatMap((s) => s.photos.map((p) => p.id)));
